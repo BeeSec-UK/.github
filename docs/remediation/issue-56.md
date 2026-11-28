@@ -13,16 +13,16 @@ At the top of the step, after the HTML comments are stripped and before the sect
 - `pull_request.user.id` is `49699333`, Dependabot's fixed account id;
 - `pull_request.user.type` is `Bot`;
 - `pull_request.head.ref` starts with `dependabot/`;
-- on a `synchronize` event, `sender.login` is also `dependabot[bot]`.
+- `sender.login`, whoever triggered this run, is also `dependabot[bot]`, on every event type.
 
-`pull_request.user` never changes after the PR is opened. So without the last condition, a person pushing onto a Dependabot branch would keep the skip. With it, that push turns the check red, and the PR needs Dependabot's own rebase or a human-written description.
+`pull_request.user` never changes after the PR is opened. So without the last condition, a person pushing onto a Dependabot branch would keep the skip. Checking the sender on `synchronize` alone is not enough: a later human `edited` or `reopened` run on the same head would skip again and replace the red result (reviewer bot, review of c6e6550). So any run a person triggers, whether a push, an edit or a reopen, gets the full check. A Dependabot PR that a person touches goes red until it carries a human-written description or Dependabot itself rebases it.
 
-A Dependabot PR skips only the requirement that the three sections exist. Its body is upstream maintainers' release notes. Review alerts mail the Claude test prompt verbatim for a reviewer to paste (beesec-release `docs/review-alerts.md`, decision 10b), so the body must never carry one past this check. If a Dependabot body contains a `## Claude test prompt` heading at all, the skip does not apply. The full check then runs, with its host, placeholder and credential rules. Otherwise the step prints a notice that the sections are skipped for Dependabot and exits 0.
+A Dependabot PR skips only the requirement that the three sections exist. Its body is upstream maintainers' release notes. Review alerts mail the Claude test prompt verbatim for a reviewer to paste (beesec-release `docs/review-alerts.md`, decision 10b), so the body must never carry one past this check. If a Dependabot body contains a `## Claude test prompt` heading at all, the skip does not apply. The heading is found with the same rule as `section()`: `##`, then spaces or tabs, the name in any case, and nothing after it, read after HTML comments are stripped. So no spelling is seen by one parser and missed by the other. The full check then runs, with its host, placeholder and credential rules. Otherwise the step prints a notice that the sections are skipped for Dependabot and exits 0.
 
 Why each condition:
 - a person cannot register a login ending in `[bot]`, and the id and type pin it to GitHub's Dependabot account;
 - the branch test means a human PR on a `dependabot/` branch still fails, and so does a bot PR on another branch;
-- the sender test closes a human push onto the bot's branch;
+- the sender test, on every event, means a human push, edit or reopen never keeps the skip;
 - the heading test stops third-party text reaching a reviewer as a prompt.
 
 The payload is read from `GITHUB_EVENT_PATH`, as the body already is, so nothing from the PR is interpolated into the script.
@@ -51,8 +51,8 @@ Alternatives considered:
 4. Fails: a `dependabot[bot]` PR of type `Bot` on `feature/x` with no sections.
 5. Fails: a PR whose login is `dependabot[bot]` but whose type is `User`, on a `dependabot/` branch.
 6. Passes: a human PR with all three sections filled in, so the exemption leaves the normal path unchanged.
-7. Fails: test 1's Dependabot PR whose body also holds a `## Claude test prompt` heading with a fenced prompt naming a prod host.
-8. Fails: test 1's PR on a `synchronize` event whose `sender.login` is a person.
+7. Fails: test 1's Dependabot PR whose body also holds a `## Claude test prompt` heading with a fenced prompt naming a prod host, in the canonical spelling and as `##\tclaude TEST prompt` placed after an HTML comment. A heading inside a comment is stripped, by this check and by the alerts alike, so it is never quoted.
+8. Fails: test 1's PR on each of `synchronize`, `edited` and `reopened` whose `sender.login` is a person.
 9. Fails: test 1's PR with `user.id` other than `49699333`.
 
 In diapause, `api/tests/test_review_alerts.py` gains `test_a_bot_pr_alert_quotes_nothing_from_its_body`. Its fixture is a Dependabot PR whose release notes carry:
@@ -68,7 +68,7 @@ A second test, `test_a_human_pr_alert_still_quotes_its_prompt`, holds the normal
 
 ## Proof on dev
 
-`.github` has no dev deploy. The callers name `pr-sections.yml@main`, and #55's pinning is not merged, so the merge reaches them directly. The proof is a re-run of the `sections` job on stinger#141, a Dependabot PR, after the merge. It shows green with the skip notice. stinger is a dev-only check run, so no deploy is involved. A human PR in any caller with an empty section still goes red on its next edit.
+`.github` has no dev deploy. The callers name `pr-sections.yml@main`, and #53's pinning (PR #55) is not merged, so the merge reaches them directly. The proof is a re-run of the `sections` job on stinger#141, a Dependabot PR, after the merge. It shows green with the skip notice. stinger is a dev-only check run, so no deploy is involved. A human PR in any caller with an empty section still goes red on its next edit.
 
 ## Risk and rollback
 
