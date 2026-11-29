@@ -80,6 +80,11 @@ check 10l-reference-link.json          fail "10l. a reference link around a word
 check 10m-entities.json                fail "10m. entities that decode to a tag-shaped phrase"
 check 10n-full-width.json              fail "10n. full-width letters"
 check 10o-cgj.json                     fail "10o. a combining grapheme joiner inside a word"
+# A stray '<' in release notes is text, not a tag, so it must not swallow the
+# phrase up to the next '>' (#62 review and security pass F1).
+check 10p-stray-lt-in-item.json        fail "10p. a stray '<' before a split phrase in a list item"
+check 10q-stray-lt-entity.json         fail "10q. a stray '<' and '->' around an entity-split heading"
+check 10r-stray-lt-comment.json        fail "10r. a stray '<' and '->' around a comment-split heading"
 # The sender is tested in full, as the author is.
 check 11-sender-wrong-id.json          fail "11. a dependabot[bot] sender with another id fails"
 check 12-sender-user-type.json         fail "12. a User-type dependabot[bot] sender fails"
