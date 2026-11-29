@@ -23,13 +23,13 @@ Alternatives considered:
 - **Moving the checks out of `gate` altogether, into a job that always runs.** Rejected for now, because every PR would then pay a second checkout and tool fetch, against the plan's cost rule. The fallback costs nothing when `gate` runs.
 - **Running the lint in `pick`, as the scrub does.** Rejected, because every later job waits on `pick`, which also chooses their runner. A Ruff and OSV download there would slow every run, and not only the ones that skip `gate`.
 
-**Route 2: open decision D1, for the operator.** The org is on GitHub Free, so CODEOWNERS and rulesets are not enforced on private repositories. The choices:
+**Route 2: decision D1, answered (a).** The org is on GitHub Free, so CODEOWNERS and rulesets are not enforced on private repositories. The choices:
 
 - **(a)** The local merge guard (`merge_guard.py`) refuses a merge whose caller workflow at the PR head does not pass `security_checks: true` to `beesec-app.yml`, for every repository on the security-gate list.
 - **(b)** The reviewer bot flags any change to a caller's security inputs, and the human reviewer decides.
 - **(c)** Accept it, because only staff with write access can push a branch.
 
-My lean is (a), because the merge guard is where enforcement already lives on this estate, and it reads the head it merges. Until D1 is answered, route 2 is not built, and `security_enforce` stays off.
+The lean was (a), because the merge guard is where enforcement already lives on this estate, and it reads the head it merges. On 29 Nov 2026 the operator said "follow the leans on the canvas decisions", relayed by orchestrator-development, so D1 is (a): the merge guard refuses a PR that turns `security_checks` off in its own caller file. That guard is planned on its own issue under GH-fix-61.4. Until it is built, `security_enforce` stays off.
 
 ## Proving test
 
@@ -56,6 +56,6 @@ The new job runs only when `gate` is skipped, so a PR that runs `gate` is unchan
 | GH-fix-61.1 | `tests/security-skip.test.sh` committed, cases 1, 3 and 4 red | #38 and #39 merged | waggle-1 | Opus | 0.5 | 1 M | `pr-tests` on the fix branch shows those cases red |
 | GH-fix-61.2 | `py` output and `security_fallback` job, so all cases pass | .1 | waggle-1 | Opus | 1 | 2 M | `pr-tests` green, then the `scripts/x.py` PR on an IaC caller shows the fallback lint |
 | GH-fix-61.3 | Security pass on the fix PR by a chat other than the author | .2 | honeycomb-8 | Opus | 0.5 | 1 M | A COMMENT review with verdict approve at the fix PR's head |
-| GH-fix-61.4 | Decision D1 answered for route 2 | – | Operator (pkcrisp) | – | – | 0 | D1 recorded on #61. If (a), a merge-guard package is planned on its own issue |
+| GH-fix-61.4 | D1 answered (a): a merge-guard issue raised for route 2 | – | waggle-1 | Opus | 0.5 | 1 M | The issue exists with R0 to R3, and D1 is recorded on #61 |
 
-GH-fix-61.1 and .2 go in one fix PR, with the failing test as its first commit. It says `Refs #61` and names no closing keyword. The issue stays open until D1 is settled and route 2 is either built or accepted.
+GH-fix-61.1 and .2 go in one fix PR, with the failing test as its first commit. It says `Refs #61` and names no closing keyword. The issue stays open until route 2's merge guard is built.
