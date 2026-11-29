@@ -70,6 +70,18 @@ jobs:
               t = re.sub(r"[*_`~\\]", "", t)
               t = "".join(c for c in unicodedata.normalize("NFKD", t) if not dropped(c))
               return re.sub(r"\s+", " ", t).casefold()
+          def kept(t):
+              # The raw index of each character uncomment(t) keeps, so a place
+              # found in the stripped body can be found in the raw one.
+              out, i = [], 0
+              while True:
+                  j = t.find("<!--", i)
+                  k = t.find("-->", j + 2) if j >= 0 else -1
+                  if k < 0:
+                      out.extend(range(i, len(t)))
+                      return out
+                  out.extend(range(i, j))
+                  i = k + 3
           def uncomment(t):
               # A scan rather than a regex, so many unclosed '<!--' cost
               # linear time. An unclosed comment is left as text. The close is
@@ -134,8 +146,13 @@ jobs:
           # from the first mention of the prompt to the end, uncut. A cut by
           # heading and fence would let a '## ' line, a decoy section or a
           # fence line inside a comment end it early (#62 review, F5 and F7).
+          # The read starts no later than the prompt heading the stripped body
+          # finds, mapped back to the raw body, so a heading split by a comment
+          # cannot move it past the fence (#62 review, F8).
           first = re.search(r"claude[\s\W_]*test[\s\W_]*prompt", raw, re.I)
-          seen = prompt + "\n" + (raw[first.start():] if first else raw)
+          head = re.search(r"^##[ \t]+Claude test prompt[ \t]*$", body, re.I | re.M)
+          starts = ([first.start()] if first else []) + ([kept(raw)[head.start()]] if head else [])
+          seen = prompt + "\n" + (raw[min(starts):] if starts else raw)
           placeholders = re.findall(r"<(?:role|PR URL|dev URL|step|result|dev host[^>]*|for example[^>]*|refused[^>]*)>", prompt)
           if not prompt:
               errors.append("'## Claude test prompt' has no fenced prompt.")
@@ -148,7 +165,8 @@ jobs:
           # alike. One holding '@', a backslash, '%' or a control character, or
           # anything but a plain host and port, is refused (#62 review, F6).
           hosts, odd = set(), set()
-          for a in re.findall(r"[\\/]{2}([^\s/\\?#]*)", seen):
+          # 'https:' with one slash or none still names a host (#62 review, F9).
+          for a in re.findall(r"(?:https?:[\\/]*|[\\/]{2})([^\s/\\?#]*)", seen, re.I):
               a = a.rstrip(".,;!)]}>'\"`")
               if not a:
                   continue
