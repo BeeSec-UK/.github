@@ -85,6 +85,28 @@ check 10o-cgj.json                     fail "10o. a combining grapheme joiner in
 check 10p-stray-lt-in-item.json        fail "10p. a stray '<' before a split phrase in a list item"
 check 10q-stray-lt-entity.json         fail "10q. a stray '<' and '->' around an entity-split heading"
 check 10r-stray-lt-comment.json        fail "10r. a stray '<' and '->' around a comment-split heading"
+# Punctuation between the words still reads as the phrase (#62 security pass, I1).
+check 10s-hyphens.json                 fail "10s. 'Claude-test-prompt'"
+check 10t-dots.json                    fail "10t. 'Claude.test.prompt'"
+
+# A hostile body at GitHub's 65,536-character limit, all unmatched '[', '<a',
+# '<!--', '<' or '&', must finish in seconds, not run into the job's 2-minute
+# timeout (#62 security pass). Each is fixture 1 with the body replaced, so
+# the skip still applies and the run passes.
+for junk in '[' '<a' '<!--' '<' '&'; do
+  python3 -I - "$FX/01-dependabot.json" "$T/big.json" "$junk" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); j = sys.argv[3]
+d["pull_request"]["body"] = (j * (65536 // len(j)))[:65536]
+json.dump(d, open(sys.argv[2], "w"))
+PY
+  start=$(date +%s)
+  if GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/big.json" timeout 10 python3 "$T/check.py" >/dev/null 2>&1; then
+    pass "a 65,536-character body of '$junk' is read in $(( $(date +%s) - start )) s"
+  else
+    fail "a 65,536-character body of '$junk' is read in under 10 s" "exit $? after $(( $(date +%s) - start )) s"
+  fi
+done
 # The sender is tested in full, as the author is.
 check 11-sender-wrong-id.json          fail "11. a dependabot[bot] sender with another id fails"
 check 12-sender-user-type.json         fail "12. a User-type dependabot[bot] sender fails"
