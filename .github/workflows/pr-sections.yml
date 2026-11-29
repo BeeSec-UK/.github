@@ -48,12 +48,11 @@ jobs:
           event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
           pr = event["pull_request"]
           raw = pr.get("body") or ""
-          body = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
 
           # A body says it carries a Claude test prompt if the phrase is in it
           # in any markup, not only under a '##' heading (#59). It is looked for
-          # in the raw body and in two tidied copies, decoded before and after
-          # comments and tags are stripped. This is a best-effort tripwire: it
+          # in the raw body and in four tidied copies: comments and tags
+          # stripped, or comments only, each decoded before and after. This is a best-effort tripwire: it
           # does not catch lookalike letters from another script or the phrase
           # drawn in an image, and the review alerts quoting nothing from a
           # bot's body (#56, GH-fix-56.3) is the boundary.
@@ -92,7 +91,10 @@ jobs:
               copies = (t,
                         tidy(u(strip(t))), tidy(strip(u(t))),
                         tidy(u(uncomment(t))), tidy(uncomment(u(t))))
-              return any(re.search(r"claude\s*test\s*prompt", c, re.I) for c in copies)
+              # Punctuation between the words reads as the phrase too, such as
+              # 'Claude-test-prompt' (#62 security pass).
+              return any(re.search(r"claude[\s\W_]*test[\s\W_]*prompt", c, re.I) for c in copies)
+          body = uncomment(raw)
 
           # Dependabot writes release notes, not these sections (#56). It is
           # skipped only when the author and the sender are both the real
