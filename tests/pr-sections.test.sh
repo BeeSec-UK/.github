@@ -119,5 +119,11 @@ done
 check 11-sender-wrong-id.json          fail "11. a dependabot[bot] sender with another id fails"
 check 12-sender-user-type.json         fail "12. a User-type dependabot[bot] sender fails"
 
+# The prompt checks read the fence as the reviewer does, comments and all,
+# so a host or a credential inside '<!-- -->' is still refused (#62 review, F5).
+check 13a-host-in-comment.json         fail "13a. a prod host inside a comment in the prompt" "names a host that is not dev"
+check 13b-host-after-empty-comment.json fail "13b. a prod host after '<!-->' in the prompt" "names a host that is not dev"
+check 13c-secret-in-comment.json       fail "13c. a password inside a comment in the prompt" "credential-shaped"
+
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
 [ "$fails" -eq 0 ]
