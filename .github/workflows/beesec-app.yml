@@ -1235,7 +1235,8 @@ jobs:
           KNOWN="app-stack-v1.8.3=34553a903f9e38660720e2468d46f265e9db1f23
           app-stack-v1.8.4=826215084c92be84a3e4ccc843d0464a67cda943
           app-stack-v1.10.1=f23c87d7bddc5be3e47329241298801cbc14937e
-          app-stack-v1.12.3=28b74eb34426471f4450d41f60247a37a9a00e6c"
+          app-stack-v1.12.3=28b74eb34426471f4450d41f60247a37a9a00e6c
+          app-stack-v1.13.0=6a078d3296a6f35b0822fb6f096653a8652a5023"
           DEFAULT=app-stack-v1.12.3
           shopt -s nullglob
           wfs=(.github/workflows/*.yml .github/workflows/*.yaml)
@@ -1319,6 +1320,16 @@ jobs:
         if: steps.iac_version.outputs.tag == 'app-stack-v1.12.3'
         continue-on-error: ${{ !inputs.security_enforce }}
         uses: BeeSec-UK/beesec-factory/.github/actions/plan@28b74eb34426471f4450d41f60247a37a9a00e6c # app-stack-v1.12.3
+        with:
+          params-file: ${{ inputs.iac_params_file }}
+          subscription-name: ${{ inputs.iac_subscription_name }}
+          subscription-id: ${{ inputs.iac_subscription_id || '00000000-0000-0000-0000-000000000000' }}
+
+      # varroa, pheromone and diapause deploy this after beesec-release#76.
+      - name: IaC policy (factory plan, app-stack-v1.13.0)
+        if: steps.iac_version.outputs.tag == 'app-stack-v1.13.0'
+        continue-on-error: ${{ !inputs.security_enforce }}
+        uses: BeeSec-UK/beesec-factory/.github/actions/plan@6a078d3296a6f35b0822fb6f096653a8652a5023 # app-stack-v1.13.0
         with:
           params-file: ${{ inputs.iac_params_file }}
           subscription-name: ${{ inputs.iac_subscription_name }}
