@@ -21,11 +21,27 @@ The sender test checks `sender.login` only (I1). A login ending `[bot]` is reser
 
 In the skip condition only:
 
-- **The phrase, not the heading.** The skip is dropped when the body says "Claude test prompt" anywhere, case-insensitive. Any body that says it carries a Claude test prompt then gets the full check, whatever markup it uses. The phrase is tested on two copies of the body:
+- **The phrase, not the heading.** The skip is dropped when the body says "Claude test prompt", case-insensitive, in any of three copies of the body:
   - the raw body, before comment stripping;
-  - a normalised copy, made by `html.unescape`, then stripping HTML comments and tags, dropping `*`, `_`, `` ` ``, `~` and backslashes, dropping Unicode category `Cf` characters such as U+200B, and collapsing whitespace.
+  - the body with HTML comments and tags stripped, then entities decoded with `html.unescape`, then tidied;
+  - the body with entities decoded first, then comments and tags stripped, then tidied. Testing both orders catches a phrase hidden inside an encoded `&lt;...&gt;`, which decoding first would turn into a tag and strip.
 
-  The normalised test is `claude\s*test\s*prompt`. The `\s*` covers words joined once a comment or tag between them is gone, and Python's `\s` also matches the U+00A0 that `&nbsp;` becomes. This closes markup that renders as the plain words while splitting them in the source, from honeycomb-11's read of this plan.
+  Tidying does four things:
+  - replaces inline links `[text](url)` and reference links `[text][ref]` with their text;
+  - drops `*`, `_`, `` ` ``, `~` and backslashes;
+  - applies NFKD, so full-width letters become plain ones, then drops categories `Cf`, `Mn` and `Me` and the other default-ignorable code points, such as U+034F, U+115F, U+3164, U+FE00 to U+FE0F and U+E0000 to U+E0FFF;
+  - collapses whitespace and casefolds.
+
+  Every copy is tested against `claude\s*test\s*prompt`. The `\s*` covers words joined once a comment or tag between them is gone, and Python's `\s` also matches the U+00A0 that `&nbsp;` becomes.
+
+  The split-markup forms are from honeycomb-11's read of this plan, and the link, ordering and Unicode forms from the reviewer bot's review (6104242642).
+
+  **What this does not catch**, and is not claimed to:
+  - lookalike letters from another script, such as a Cyrillic `с` or `е`;
+  - the phrase drawn in an image;
+  - a markup form not listed here.
+
+  The rule is a best-effort tripwire, not the boundary. The boundary is GH-fix-56.3, under which review alerts quote nothing from a bot's body, plus the reviewer reading a Dependabot PR as third-party text. That is why these gaps stay Low.
 - **The sender in full.** The sender test also requires `sender.id == 49699333` and `sender.type == "Bot"`, as the author test does.
 
 Nothing else in the check changes. A body that loses the skip gets the full check, which fails a Dependabot body on its missing sections anyway.
@@ -52,10 +68,15 @@ These go in `tests/pr-sections.test.sh`, each a copy of fixture 1 with one chang
 - 10h: `Claude test<!-- -->prompt`, a comment between words;
 - 10i: `Claude&nbsp;test prompt`;
 - 10j: `Claude te\u200bst prompt`, a zero-width space inside a word;
+- 10k: `## Claude [test](#) prompt`, an inline link;
+- 10l: `## Claude [test][1] prompt` with `[1]: #` below, a reference link;
+- 10m: `## &lt;Claude te&#115;t prompt&gt;`, entities that decode to a tag-shaped phrase;
+- 10n: `## \uff23\uff4c\uff41\uff55\uff44\uff45 test prompt`, full-width letters;
+- 10o: `## Cla\u034fude test prompt`, U+034F COMBINING GRAPHEME JOINER, a default-ignorable `Mn`;
 - 11: the sender login is `dependabot[bot]` but its id is not `49699333`;
 - 12: the sender login is `dependabot[bot]` but its type is `User`.
 
-Fixtures 1 to 9 stay as they are, and test 1 must still pass. The red commit goes first, against #58's merged check.
+Fixtures 1 to 9 stay as they are, and test 1 must still pass, so a plain release-notes body never trips the rule. A local probe of this normaliser catches 10a to 10o and `<span>Claude</span> test prompt`, and does not catch fixture 1's body. The red commit goes first, against #58's merged check.
 
 ## Proof on dev
 
@@ -69,8 +90,8 @@ The change touches only the skip condition, so the normal path for a person's PR
 
 | ID | Outcome | Depends on | Owner | Model | h | Forecast tokens | Gate on dev |
 |---|---|---|---|---|---|---|---|
-| GH-fix-59.1 | Fixtures 10a to 10j, 11 and 12 committed, red against #58's check | #58 merged | waggle-1 | Opus | 0.25 | 0.5 M | `pr-tests` on the fix branch shows exactly those twelve red |
-| GH-fix-59.2 | The phrase rule and the full sender test, so all twenty-four pass | .1 | waggle-1 | Opus | 0.25 | 0.5 M | `pr-tests` green, then the `sections` re-run on stinger#141 green with the skip notice |
+| GH-fix-59.1 | Fixtures 10a to 10o, 11 and 12 committed, red against #58's check | #58 merged | waggle-1 | Opus | 0.25 | 0.5 M | `pr-tests` on the fix branch shows exactly those seventeen red |
+| GH-fix-59.2 | The phrase rule and the full sender test, so all twenty-nine pass | .1 | waggle-1 | Opus | 0.25 | 0.5 M | `pr-tests` green, then the `sections` re-run on stinger#141 green with the skip notice |
 | GH-fix-59.3 | Security pass on the fix PR by a chat other than the author | .2 | honeycomb-11 | Opus | 0.25 | 0.5 M | A COMMENT review with verdict approve at the fix PR's head |
 
 GH-fix-59.1 and .2 go in one fix PR, with the failing test as its first commit. It says `Refs #59` and names no closing keyword. The issue is closed by hand after the stinger proof.
