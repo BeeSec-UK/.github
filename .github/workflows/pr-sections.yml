@@ -44,22 +44,48 @@ jobs:
       - name: What it does, Try it on dev and the Claude test prompt
         shell: python3 {0}
         run: |
-          import json, os, re, sys
+          import html, json, os, re, sys, unicodedata
           event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
           pr = event["pull_request"]
-          body = pr.get("body") or ""
-          body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+          raw = pr.get("body") or ""
+          body = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+
+          # A body says it carries a Claude test prompt if the phrase is in it
+          # in any markup, not only under a '##' heading (#59). It is looked for
+          # in the raw body and in two tidied copies, decoded before and after
+          # comments and tags are stripped. This is a best-effort tripwire: it
+          # does not catch lookalike letters from another script or the phrase
+          # drawn in an image, and the review alerts quoting nothing from a
+          # bot's body (#56, GH-fix-56.3) is the boundary.
+          IGNORABLE = [(0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+                       (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0000, 0xE0FFF)]
+          def dropped(c):
+              o = ord(c)
+              return unicodedata.category(c) in ("Cf", "Mn", "Me") or any(a <= o <= b for a, b in IGNORABLE)
+          def tidy(t):
+              t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
+              t = re.sub(r"!?\[([^\]]*)\]\[[^\]]*\]", r"\1", t)
+              t = re.sub(r"[*_`~\\]", "", t)
+              t = "".join(c for c in unicodedata.normalize("NFKD", t) if not dropped(c))
+              return re.sub(r"\s+", " ", t).casefold()
+          def strip(t):
+              return re.sub(r"<[^>]*>", "", re.sub(r"<!--.*?-->", "", t, flags=re.S))
+          def says_prompt(t):
+              copies = (t, tidy(html.unescape(strip(t))), tidy(strip(html.unescape(t))))
+              return any(re.search(r"claude\s*test\s*prompt", c, re.I) for c in copies)
+
           # Dependabot writes release notes, not these sections (#56). It is
-          # skipped only when the author is the real Dependabot app, on its own
-          # branch, the run was triggered by Dependabot itself, so a person's
-          # push, edit or reopen gets the full check, and the body has no
-          # Claude test prompt heading, which then gets the full check too.
+          # skipped only when the author and the sender are both the real
+          # Dependabot app, by login, id and type, on its own branch, so a
+          # person's push, edit or reopen gets the full check, and the body
+          # does not say it carries a Claude test prompt, which then gets the
+          # full check too.
           user, sender = pr.get("user") or {}, event.get("sender") or {}
-          if (user.get("login") == "dependabot[bot]" and user.get("id") == 49699333
-                  and user.get("type") == "Bot"
+          def dependabot(a):
+              return a.get("login") == "dependabot[bot]" and a.get("id") == 49699333 and a.get("type") == "Bot"
+          if (dependabot(user) and dependabot(sender)
                   and str((pr.get("head") or {}).get("ref") or "").startswith("dependabot/")
-                  and sender.get("login") == "dependabot[bot]"
-                  and not re.search(r"^##[ \t]+Claude test prompt[ \t]*$", body, re.I | re.M)):
+                  and not says_prompt(raw)):
               print("::notice title=PR description::A Dependabot pull request, so the sections are not required.")
               sys.exit(0)
           def section(name):
