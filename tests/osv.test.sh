@@ -66,6 +66,7 @@ cat > "$T/osv-stub" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-}" = --version ] && { echo "osv-scanner version: 2.7.0"; exit 0; }
 printf '%s\n' "$*" >> "$OSV_CALLS"
+printf '%s\n' "$0" >> "$OSV_CALLS.self"
 case "$OSV_MODE" in
   clean)  echo "No issues found"; exit 0 ;;
   vulns)  echo "| https://osv.dev/GHSA-xxxx | PyPI | django | 2.0.0 |"; exit 1 ;;
@@ -105,7 +106,7 @@ mkrepo() {
 }
 track() { git -C "$R" add -A; git -C "$R" commit -qm c; }
 run() {  # name expect mode [cache]
-  : > "$T/calls"; : > "$T/curl.log"; mkdir -p "$T/runner-temp"
+  : > "$T/calls"; : > "$T/calls.self"; : > "$T/curl.log"; mkdir -p "$T/runner-temp"
   out=$(cd "$R" && PATH="${EXTRA_PATH:+$EXTRA_PATH:}$T/bin:$PATH" RUNNER_TOOL_CACHE="${4:-$CACHE}" RUNNER_TEMP="$T/runner-temp" \
         OSV_MODE="$3" OSV_CALLS="$T/calls" \
         CURL_LOG="$T/curl.log" CURL_BODY="${CURL_BODY:-$T/osv-stub}" bash "${STEP:-$T/step.sh}" 2>&1); rc=$?
@@ -113,6 +114,9 @@ run() {  # name expect mode [cache]
 }
 calls() { grep -c . "$T/calls"; }
 says() { case "$out" in *"$2"*) pass "$1" ;; *) fail "$1" "output lacks '$2': $(printf '%s' "$out" | tail -3 | tr '\n' ' ')" ;; esac; }
+# A line of the output that matches an extended regex, or that does not.
+line() { printf '%s\n' "$out" | grep -qE -- "$2" && pass "$1" || fail "$1" "no line matches '$2': $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"; }
+noline() { printf '%s\n' "$out" | grep -qE -- "$2" && fail "$1" "a line matches '$2': $(printf '%s\n' "$out" | grep -E -- "$2" | head -2 | tr '\n' ' ')" || pass "$1"; }
 
 ahead() { date -u -d "+$1 days" +%F; }
 
@@ -129,6 +133,24 @@ done
 case "$a" in *node_modules*) fail "it skips node_modules" "args: $a" ;; *) pass "it skips node_modules" ;; esac
 case " $a " in *" -L requirements.txt "*|*"=requirements.txt "*) fail "it skips untracked files" "args: $a" ;; *) pass "it skips untracked files" ;; esac
 case "$a" in *"--licenses=$allow"*) pass "it passes the allowlist" ;; *) fail "it passes the allowlist" "args: $a" ;; esac
+# The binary that runs is a fresh copy under RUNNER_TEMP, hashed there, never
+# the shared tool cache's file, which another job's process could swap
+# between the check and the run (#38 review, Low 3).
+ran=$(head -1 "$T/calls.self")
+case "$ran" in "$T/runner-temp/"*) pass "it runs a copy under RUNNER_TEMP" ;; *) fail "it runs a copy under RUNNER_TEMP" "ran $ran" ;; esac
+case "$ran" in "$CACHE"*) fail "and not the cached file" "ran $ran" ;; *) pass "and not the cached file" ;; esac
+noline "a fully pinned requirements file gives no unpinned warning" '^::warning.*not pinned'
+
+# A requirements line with a range may be scanned as nothing, so the step
+# names each one rather than report a clean scan of it (#38 review, Low 4).
+mkrepo ranged; mkdir -p "$R/api"
+printf '# deps\n-r base.txt\ndjango>=4.2,<5\nrequests==2.32.3\nhttpx ~= 0.27\n' > "$R/api/requirements.txt"; track
+run "a ranged requirements file still scans" 0 clean
+line "and names its unpinned django line" '^::warning file=api/requirements.txt.*django>=4\.2,<5.*not pinned'
+line "and its unpinned httpx line" '^::warning file=api/requirements.txt.*httpx.*not pinned'
+noline "but not its pinned requests line" '^::warning.*requests==2\.32\.3'
+noline "nor its comment or option lines" '^::warning.*(# deps|-r base)'
+
 
 mkrepo vulns; echo 'django==2.0.0' > "$R/requirements.txt"; track
 run "a vulnerability or licence finding fails" 1 vulns
@@ -159,6 +181,9 @@ id = \"GHSA-aaaa-bbbb-cccc\"
 ignoreUntil = $(ahead 30)
 reason = \"Only the admin path is affected and it is not mounted.\""
 case "$(cat "$T/calls")" in *"--config=osv-scanner.toml"*|*"--config osv-scanner.toml"*) pass "the root osv-scanner.toml is passed as the config" ;; *) fail "the root osv-scanner.toml is passed as the config" "args: $(cat "$T/calls")" ;; esac
+# Every active ignore is shown on every run, so a reviewer sees what a PR
+# hides and when it runs out (#38 review, Low 1).
+line "and the active ignore is shown as a notice" "^::notice file=osv-scanner.toml::.*GHSA-aaaa-bbbb-cccc.*until $(ahead 30)"
 policy "an ignore with no reason fails" 1 "[[IgnoredVulns]]
 id = \"GHSA-aaaa-bbbb-cccc\"
 ignoreUntil = $(ahead 30)"
@@ -182,11 +207,32 @@ policy "a licence override with no reason fails" 1 "[[PackageOverrides]]
 name = \"idna\"
 ecosystem = \"PyPI\"
 license.override = [\"BSD-3-Clause\"]"
-policy "a reasoned licence override passes" 0 "[[PackageOverrides]]
+# A licence override clears a package against the allowlist, so it is an
+# ignore and runs out within 90 days like the rest (#38 review, P2).
+policy "a reasoned licence override with no effectiveUntil fails" 1 "[[PackageOverrides]]
 name = \"idna\"
 ecosystem = \"PyPI\"
 license.override = [\"BSD-3-Clause\"]
 reason = \"deps.dev reports non-standard; the LICENSE.md is BSD-3-Clause.\""
+says "and names effectiveUntil" "effectiveUntil"
+policy "a reasoned licence override more than 90 days away fails" 1 "[[PackageOverrides]]
+name = \"idna\"
+ecosystem = \"PyPI\"
+license.override = [\"BSD-3-Clause\"]
+effectiveUntil = $(ahead 91)
+reason = \"deps.dev reports non-standard; the LICENSE.md is BSD-3-Clause.\""
+policy "a reasoned licence override within 90 days passes" 0 "[[PackageOverrides]]
+name = \"idna\"
+ecosystem = \"PyPI\"
+license.override = [\"BSD-3-Clause\"]
+effectiveUntil = $(ahead 30)
+reason = \"deps.dev reports non-standard; the LICENSE.md is BSD-3-Clause.\""
+line "and the override is shown as a notice" "^::notice file=osv-scanner.toml::.*idna.*until $(ahead 30)"
+policy "an empty license.override is not an ignore" 0 "[[PackageOverrides]]
+name = \"idna\"
+ecosystem = \"PyPI\"
+license.override = []
+reason = \"x\""
 # An override that ignores is an ignore, so it must run out within 90 days
 # through effectiveUntil. Every override must name its package, because one
 # with no name, or a name that is a pattern, covers a whole ecosystem.
@@ -273,6 +319,15 @@ mkrepo shadowdt; echo 'django==4.2.16' > "$R/requirements.txt"
 printf 'raise SystemExit(0)\n' > "$R/datetime.py"
 printf '[[IgnoredVulns]]\nid = "x"\n' > "$R/osv-scanner.toml"; track
 run "a datetime.py in the repo cannot end the check early" 1 clean
+# Ids, names and paths come from the caller's file, so a newline in one must
+# not start a workflow command of its own (#38 review, Low 2).
+policy "a newline in an id fails as one annotation" 1 "[[IgnoredVulns]]
+id = \"GHSA-x\\n::warning::injected\\n::stop-commands::tok\""
+noline "and starts no command of its own" '^::(warning::injected|stop-commands::)'
+line "and the newline is escaped" '^::error.*GHSA-x%0A::warning::injected'
+policy "a percent in an id is escaped" 1 "[[IgnoredVulns]]
+id = \"GHSA-%0Ax\""
+line "as %25" '^::error.*GHSA-%250Ax'
 policy "an unreadable osv-scanner.toml fails" 1 "[[IgnoredVulns]
 id = "
 
