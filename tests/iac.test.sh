@@ -39,6 +39,9 @@ declare -A PIN=(
   [app-stack-v1.8.4]=826215084c92be84a3e4ccc843d0464a67cda943
   [app-stack-v1.10.1]=f23c87d7bddc5be3e47329241298801cbc14937e
   [app-stack-v1.12.3]=28b74eb34426471f4450d41f60247a37a9a00e6c
+  # varroa, pheromone and diapause deploy this after beesec-release#76
+  # (#40 review). The tag's commit, from git ls-remote of beesec-factory.
+  [app-stack-v1.13.0]=6a078d3296a6f35b0822fb6f096653a8652a5023
 )
 
 # --- the workflow wiring --------------------------------------------------
@@ -100,6 +103,10 @@ caller "a commit pin with its tag in a comment is read" 0 app-stack-v1.8.4 \
   "    uses: BeeSec-UK/beesec-factory/.github/workflows/deploy-app.yml@826215084c92be84a3e4ccc843d0464a67cda943 # app-stack-v1.8.4"
 caller "a bare commit pin of a known version is read" 0 app-stack-v1.10.1 \
   "    uses: BeeSec-UK/beesec-factory/.github/workflows/deploy-app.yml@f23c87d7bddc5be3e47329241298801cbc14937e"
+caller "a tag pin on app-stack-v1.13.0 is read" 0 app-stack-v1.13.0 \
+  "    uses: BeeSec-UK/beesec-factory/.github/workflows/deploy-app.yml@app-stack-v1.13.0"
+caller "a commit pin on app-stack-v1.13.0 with its tag in a comment is read" 0 app-stack-v1.13.0 \
+  "    uses: BeeSec-UK/beesec-factory/.github/workflows/deploy-app.yml@6a078d3296a6f35b0822fb6f096653a8652a5023 # app-stack-v1.13.0"
 caller "no deploy-app.yml pin defaults to app-stack-v1.12.3" 0 app-stack-v1.12.3 \
   "    uses: BeeSec-UK/beesec-factory/.github/actions/release-artifact@app-stack-v1.4.1"
 caller "the same version in two places is fine" 0 app-stack-v1.8.3 \
