@@ -137,6 +137,14 @@ check 14c-secret-fence-in-comment.json   fail "14c. a password after a fence lin
 check 15a-userinfo.json                  fail "15a. a dev-looking userinfo before '@' and another host" "names a host that is not dev"
 check 15b-protocol-relative.json         fail "15b. a '//host' with no scheme" "names a host that is not dev"
 check 15c-backslashes.json               fail "15c. 'https:' and backslashes" "names a host that is not dev"
+# The raw read starts no later than the heading the stripped body finds, so a
+# heading split by a comment and a later plain mention cannot move it past
+# the fence (#62 review, F8).
+check 16a-host-split-heading.json        fail "16a. a prod host under a comment-split heading, with a later mention" "names a host that is not dev"
+check 16b-secret-split-heading.json      fail "16b. a password under a comment-split heading, with a later mention" "credential-shaped"
+# 'https:' with one slash or none still names a host (#62 review, F9).
+check 17a-scheme-one-slash.json          fail "17a. 'https:/' and a host" "names a host that is not dev"
+check 17b-scheme-no-slash.json           fail "17b. 'https:' and a host" "names a host that is not dev"
 
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
 [ "$fails" -eq 0 ]
