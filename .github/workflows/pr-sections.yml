@@ -63,15 +63,35 @@ jobs:
               o = ord(c)
               return unicodedata.category(c) in ("Cf", "Mn", "Me") or any(a <= o <= b for a, b in IGNORABLE)
           def tidy(t):
-              t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
-              t = re.sub(r"!?\[([^\]]*)\]\[[^\]]*\]", r"\1", t)
+              # No '[' inside the text, so a body of unmatched '[' is read in
+              # linear time rather than quadratic (#62 security pass F2).
+              t = re.sub(r"!?\[([^\[\]\n]*)\]\([^()\n]*\)", r"\1", t)
+              t = re.sub(r"!?\[([^\[\]\n]*)\]\[[^\[\]\n]*\]", r"\1", t)
               t = re.sub(r"[*_`~\\]", "", t)
               t = "".join(c for c in unicodedata.normalize("NFKD", t) if not dropped(c))
               return re.sub(r"\s+", " ", t).casefold()
+          def uncomment(t):
+              # A scan rather than a regex, so many unclosed '<!--' cost
+              # linear time. An unclosed comment is left as text.
+              out, i = [], 0
+              while True:
+                  j = t.find("<!--", i)
+                  k = t.find("-->", j + 4) if j >= 0 else -1
+                  if k < 0:
+                      out.append(t[i:])
+                      return "".join(out)
+                  out.append(t[i:j])
+                  i = k + 3
+          # Only tag-shaped text on one line is a tag. A stray '<' in release
+          # notes, such as 'node < 18', is text, and must not swallow what
+          # follows up to the next '>' (#62 review).
           def strip(t):
-              return re.sub(r"<[^>]*>", "", re.sub(r"<!--.*?-->", "", t, flags=re.S))
+              return re.sub(r"</?[A-Za-z][^<>\n]*>", "", uncomment(t))
           def says_prompt(t):
-              copies = (t, tidy(html.unescape(strip(t))), tidy(strip(html.unescape(t))))
+              u = html.unescape
+              copies = (t,
+                        tidy(u(strip(t))), tidy(strip(u(t))),
+                        tidy(u(uncomment(t))), tidy(uncomment(u(t))))
               return any(re.search(r"claude\s*test\s*prompt", c, re.I) for c in copies)
 
           # Dependabot writes release notes, not these sections (#56). It is
