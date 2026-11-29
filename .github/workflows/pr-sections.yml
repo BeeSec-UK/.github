@@ -166,9 +166,14 @@ jobs:
           # anything but a plain host and port, is refused (#62 review, F6).
           hosts, odd = set(), set()
           # 'https:' with one slash or none still names a host (#62 review, F9).
-          for a in re.findall(r"(?:https?:[\\/]*|[\\/]{2})([^\s/\\?#]*)", seen, re.I):
-              a = a.rstrip(".,;!)]}>'\"`")
+          # A tab or line break among the slashes is dropped by browsers, so it
+          # is read through, and a scheme with nothing read after it is refused
+          # rather than skipped (#62 review, F10).
+          for m in re.finditer(r"(?:(https?:)[\\/\t\r\n]*|[\\/][\t\r\n]*[\\/])([^\s/\\?#]*)", seen, re.I):
+              a = m.group(2).rstrip(".,;!)]}>'\"`")
               if not a:
+                  if m.group(1):
+                      odd.add(m.group(1).lower() + "?")
                   continue
               h = re.sub(r":[0-9]*$", "", a)
               if re.search(r"[@\\%\x00-\x1f\x7f]", a) or not re.fullmatch(r"[a-z0-9.-]+", h, re.I):
@@ -199,7 +204,10 @@ jobs:
               r"(?i)\b(AccountKey|SharedAccessKey|SharedAccessSignature)=",
               r"(?i)[?&](sig|code)=[A-Za-z0-9%._-]{16,}",
           ]
-          if any(re.search(x, seen) for x in secret):
+          # A credential has no place anywhere in a PR body, so the whole raw
+          # body is read for one, whatever its headings do (#62 review round
+          # four, honeycomb-11).
+          if any(re.search(x, seen) or re.search(x, raw) for x in secret):
               errors.append("The Claude test prompt holds something credential-shaped. Remove it: the reviewer signs in themselves.")
           for e in errors:
               print(f"::error title=PR description::{e}")
