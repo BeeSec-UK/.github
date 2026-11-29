@@ -51,8 +51,9 @@ jobs:
 
           # A body says it carries a Claude test prompt if the phrase is in it
           # in any markup, not only under a '##' heading (#59). It is looked for
-          # in the raw body and in four tidied copies: comments and tags
-          # stripped, or comments only, each decoded before and after. This is a best-effort tripwire: it
+          # in the raw body and in six tidied copies: comments and one-line
+          # tags stripped, comments and tags over lines stripped, or comments
+          # only, each decoded before and after. This is a best-effort tripwire: it
           # does not catch lookalike letters from another script or the phrase
           # drawn in an image, and the review alerts quoting nothing from a
           # bot's body (#56, GH-fix-56.3) is the boundary.
@@ -86,10 +87,17 @@ jobs:
           # follows up to the next '>' (#62 review).
           def strip(t):
               return re.sub(r"</?[A-Za-z][^<>\n]*>", "", uncomment(t))
+          # A renderer also reads a tag split over lines, such as '<span' then
+          # '>' on the next line, so one more copy strips tags across lines.
+          # It stops at the next '<', so a stray one cannot swallow a later
+          # tag's text, and it is linear (#62 security re-read).
+          def strip_wide(t):
+              return re.sub(r"</?[A-Za-z][^<>]*>", "", uncomment(t))
           def says_prompt(t):
               u = html.unescape
               copies = (t,
                         tidy(u(strip(t))), tidy(strip(u(t))),
+                        tidy(u(strip_wide(t))), tidy(strip_wide(u(t))),
                         tidy(u(uncomment(t))), tidy(uncomment(u(t))))
               # Punctuation between the words reads as the phrase too, such as
               # 'Claude-test-prompt' (#62 security pass).
