@@ -1190,6 +1190,11 @@ jobs:
           # reach our own code. GPL, LGPL and AGPL fail, because these apps ship
           # as a hosted service and the operator decides each case.
           ALLOW='MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,PSF-2.0,MPL-2.0,0BSD,Unlicense,CC0-1.0'
+          # Text from the caller's files goes into workflow commands, so a newline
+          # in it must not start a command of its own. esc is for the message,
+          # escp for a property such as file=.
+          esc() { local s=${1//%/%25}; s=${s//$'\r'/%0D}; s=${s//$'\n'/%0A}; printf '%s' "$s"; }
+          escp() { local s; s=$(esc "$1"); s=${s//:/%3A}; s=${s//,/%2C}; printf '%s' "$s"; }
 
           # Every ignore must say why and must run out. Checked before the scan, so
           # a bad entry fails even when nothing it would hide is present.
@@ -1218,6 +1223,16 @@ jobs:
           today = datetime.datetime.now(datetime.timezone.utc).date()
           limit = today + datetime.timedelta(days=90)
           bad = []
+          active = []
+          failed = False
+
+          # Ids, names, reasons and paths come from the caller's file. Escaped so
+          # that a newline in one cannot start a workflow command of its own.
+          def esc(t):
+              return str(t).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          def escp(t):
+              return esc(t).replace(":", "%3A").replace(",", "%2C")
 
           def as_date(v):
               if isinstance(v, datetime.datetime):
@@ -1237,6 +1252,7 @@ jobs:
                   bad.append(f"{what} has no {key} date")
               elif until > limit:
                   bad.append(f"{what} runs to {until}, more than 90 days away (latest {limit})")
+              return until
 
           # osv-scanner decodes the config with BurntSushi/toml, which matches a key
           # to its field in any case, so `[[ignoredvulns]]` or `IGNORE = true` is
@@ -1257,22 +1273,25 @@ jobs:
 
           def ignores(o):
               # osv-scanner v2: ignore drops the package, vulnerability.ignore its
-              # advisories and license.ignore its licence check.
+              # advisories and license.ignore its licence check. A non-empty
+              # license.override clears the package against the allowlist, so it
+              # is an ignore too and runs out like one (#38 review, P2).
+              lic = o.get("license") or {}
               return any(t is True for t in (o.get("ignore"),
                                               (o.get("vulnerability") or {}).get("ignore"),
-                                              (o.get("license") or {}).get("ignore")))
+                                              lic.get("ignore"))) or bool(lic.get("override"))
 
           # The top-level keys osv-scanner 2.7.0 reads. Any other is refused, so a
           # field a later release adds cannot get past these rules unread.
           KNOWN = {"ignoredvulns", "packageoverrides", "goversionoverride"}
 
-          for path in sys.argv[1:]:
+          def check(path):
               try:
                   with open(path, "rb") as f:
                       cfg = tomllib.load(f)
               except (OSError, tomllib.TOMLDecodeError) as e:
                   bad.append(f"{path}: cannot be read as TOML ({e})")
-                  continue
+                  return
               cfg = fold(cfg, path)
               for k in sorted(set(cfg) - KNOWN):
                   bad.append(f"{path}: {k} is not a key this check knows, so it is refused rather than left unread")
@@ -1280,7 +1299,9 @@ jobs:
                   what = f"{path}: IgnoredVulns {v.get('id', f'#{i}')}"
                   if not str(v.get("reason", "")).strip():
                       bad.append(f"{what} has no reason")
-                  expiry(what, v.get("ignoreuntil"), "ignoreUntil")
+                  until = expiry(what, v.get("ignoreuntil"), "ignoreUntil")
+                  if until is not None:
+                      active.append(f"{what} until {until}, because {str(v.get('reason', '')).strip()}")
               # An override with no name, or a name that is a pattern, covers a
               # whole ecosystem, so each must name one package. One that ignores
               # is an ignore and runs out within 90 days like the rest.
@@ -1294,15 +1315,27 @@ jobs:
                   if o.get("nameisregex") is True:
                       bad.append(f"{what} uses nameIsRegex, so it could cover any package")
                   if ignores(o):
-                      expiry(what, o.get("effectiveuntil"), "effectiveUntil")
-          for b in bad:
-              print(f"::error file={b.split(':', 1)[0]}::{b}")
-          sys.exit(1 if bad else 0)
+                      until = expiry(what, o.get("effectiveuntil"), "effectiveUntil")
+                      if until is not None:
+                          active.append(f"{what} until {until}, because {str(o.get('reason', '')).strip()}")
+
+          # Every active ignore and override is shown on every run, so a reviewer
+          # sees what a pull request hides and when it runs out (#38 review).
+          for path in sys.argv[1:]:
+              check(path)
+              for a in active:
+                  print(f"::notice file={escp(path)}::{esc('active ignore: ' + a)}")
+              for b in bad:
+                  print(f"::error file={escp(path)}::{esc(b)}")
+              failed = failed or bool(bad)
+              active.clear()
+              bad.clear()
+          sys.exit(1 if failed else 0)
           PY
             if [ -f osv-scanner.toml ]; then
               for c in "${configs[@]}"; do
                 [ "$c" = osv-scanner.toml ] && continue
-                echo "::warning file=$c::$c is not read, because the root osv-scanner.toml governs every lockfile. Move its entries to the root file."
+                echo "::warning file=$(escp "$c")::$(esc "$c is not read, because the root osv-scanner.toml governs every lockfile. Move its entries to the root file.")"
               done
             fi
           fi
@@ -1316,6 +1349,19 @@ jobs:
             echo "::notice::no tracked lockfile, so there are no dependencies to check"
             exit 0
           fi
+
+          # osv-scanner may report a requirements line with a range as no package
+          # at all, so the scan would pass without checking it. Each such line is
+          # named (#38 review, Low 4). Comments, options and direct references are
+          # not package pins and are skipped.
+          for l in "${locks[@]}"; do
+            case "$l" in requirements*.txt|*/requirements*.txt) ;; *) continue ;; esac
+            while IFS= read -r line || [ -n "$line" ]; do
+              spec=${line%%#*}; spec=${spec%%;*}; spec=${spec//[[:space:]]/}
+              case "$spec" in ''|-*|*==*|*@*|'\') continue ;; esac
+              echo "::warning file=$(escp "$l")::$(esc "$l: ${line} is not pinned with ==, so osv-scanner may not check it. Pin it, or check the range by hand.")"
+            done < "$l"
+          done
 
           # The binary is cached per runner like gitleaks. It is checked against the
           # pinned SHA-256 on every use, cached or not, and anything that does not
@@ -1340,6 +1386,16 @@ jobs:
             rm -f "$dl"
             [ -n "$ok" ] && osv_ok "$OSV" || { echo "::error::could not fetch osv-scanner ${VER} matching its pinned checksum"; exit 1; }
           fi
+          # The tool cache is shared between jobs on a self-hosted runner, so a
+          # process left by an earlier job could swap the file between the check
+          # and the run. The binary that runs is a private copy, hashed where it
+          # runs (#38 review, Low 3).
+          RUN_DIR=$(mktemp -d -p "$RUNNER_TEMP" osv-run.XXXXXX)
+          trap 'rm -rf "$RUN_DIR"' EXIT
+          cp "$OSV" "$RUN_DIR/osv-scanner"
+          chmod 700 "$RUN_DIR/osv-scanner"
+          osv_ok "$RUN_DIR/osv-scanner" || { echo "::error::the copy of osv-scanner ${VER} does not match its pinned checksum"; exit 1; }
+          OSV="$RUN_DIR/osv-scanner"
 
           args=(scan source --licenses="$ALLOW" --format=table)
           [ -f osv-scanner.toml ] && args+=(--config=osv-scanner.toml)
