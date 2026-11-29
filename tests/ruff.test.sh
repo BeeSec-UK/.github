@@ -134,6 +134,17 @@ mkrepo noqa2; printf 'a = eval("1")  # noqa: E501, S307\n' > "$R/api/new.py"; co
 run "a security noqa among other codes, with no reason, fails" 1 pull_request "$BASE"
 mkrepo noqa3; printf 'a = eval("1")  # noqa: S307 the input is a literal in this file\n' > "$R/api/new.py"; commit
 run "a security noqa with a reason passes" 0 pull_request "$BASE"
+# Every security suppression that passes is shown, so the reviewer sees each
+# one (#39 review, Low 2).
+says "and is shown as a notice" "::notice file=api/new.py,line=1::"
+says "naming its reason" "the input is a literal in this file"
+# A reason is a few words, not a character (#39 review, Low 2).
+mkrepo noqashort; printf 'a = eval("1")  # noqa: S307 x\n' > "$R/api/new.py"; commit
+run "a security noqa whose reason is one character fails" 1 pull_request "$BASE"
+mkrepo noqanine; printf 'a = eval("1")  # noqa: S307 123456789   \n' > "$R/api/new.py"; commit
+run "a security noqa whose reason is nine characters fails" 1 pull_request "$BASE"
+mkrepo noqaten; printf 'a = eval("1")  # noqa: S307 literal ok\n' > "$R/api/new.py"; commit
+run "a security noqa whose reason is ten characters passes" 0 pull_request "$BASE"
 mkrepo noqa4; printf 'a = 1  # noqa: E501\n' > "$R/api/new.py"; commit
 run "a non-security noqa needs no reason here" 0 pull_request "$BASE"
 # Ruff reads the noqa keyword in any case and allows space before its colon.
@@ -165,6 +176,9 @@ mkrepo range1; printf '# ruff: disable[S307]\na = eval("1")\n# ruff: enable[S307
 run "a ruff disable range of a security rule with no reason fails" 1 pull_request "$BASE"
 mkrepo range2; printf '# ruff: disable[E501, S307] the input is a literal\na = eval("1")\n' > "$R/api/new.py"; commit
 run "a ruff disable range of a security rule with a reason passes" 0 pull_request "$BASE"
+says "and is shown as a notice" "::notice file=api/new.py,line=1::"
+mkrepo rangeshort; printf '# ruff: disable[S307] x\na = eval("1")\n' > "$R/api/new.py"; commit
+run "a ruff disable range whose reason is one character fails" 1 pull_request "$BASE"
 
 # The tool cache is shared by every job on a self-hosted runner, so nothing
 # in it is run unchecked. A binary planted there is never run, and a cached
@@ -262,6 +276,10 @@ if [ -s "$REAL/ruff.tgz" ] && [ "$(sha256sum "$REAL/ruff.tgz" | cut -d' ' -f1)" 
   run "real ruff with a security disable range and no reason fails" 1 pull_request "$BASE"
   mkrepo realreason; printf 'a = eval("1")  # noqa: S307 the input is a literal in this file\n' > "$R/api/new.py"; commit
   run "real ruff honours a security noqa that gives its reason" 0 pull_request "$BASE"
+elif [ "${CI:-}" = true ]; then
+  # In CI the real-Ruff cases are the only proof of the bypass refusals, so a
+  # green run must mean they ran (#39 review, Low 1).
+  fail "real ruff" "CI=true, and the release could not be fetched or did not match the pinned hash"
 else
   echo "SKIP  real ruff (no RUFF_TGZ, and the release could not be fetched or did not match the pinned hash)"
 fi
