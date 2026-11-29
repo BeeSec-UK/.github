@@ -10,6 +10,10 @@
 # its "## <name>" heading, case-insensitive, up to the next "## " heading.
 # HTML comments and whitespace are not content.
 #
+# One exception, a Dependabot pull request, under the conditions in the
+# script below (docs/remediation/issue-56.md). tests/pr-sections.test.sh
+# holds each condition.
+#
 # The body is read from the event payload file, never interpolated into the
 # script, so nothing in a PR body runs. That is why a re-run of this check
 # sees the description as it was when the run was first triggered. To check
@@ -41,8 +45,23 @@ jobs:
         shell: python3 {0}
         run: |
           import json, os, re, sys
-          body = json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"].get("body") or ""
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          pr = event["pull_request"]
+          body = pr.get("body") or ""
           body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+          # Dependabot writes release notes, not these sections (#56). It is
+          # skipped only when the author is the real Dependabot app, on its own
+          # branch, the run was triggered by Dependabot itself, so a person's
+          # push, edit or reopen gets the full check, and the body has no
+          # Claude test prompt heading, which then gets the full check too.
+          user, sender = pr.get("user") or {}, event.get("sender") or {}
+          if (user.get("login") == "dependabot[bot]" and user.get("id") == 49699333
+                  and user.get("type") == "Bot"
+                  and str((pr.get("head") or {}).get("ref") or "").startswith("dependabot/")
+                  and sender.get("login") == "dependabot[bot]"
+                  and not re.search(r"^##[ \t]+Claude test prompt[ \t]*$", body, re.I | re.M)):
+              print("::notice title=PR description::A Dependabot pull request, so the sections are not required.")
+              sys.exit(0)
           def section(name):
               m = re.search(r"^##[ \t]+" + re.escape(name) + r"[ \t]*$(.*?)(?=^##[ \t]|\Z)", body, re.I | re.M | re.S)
               return m.group(1).strip() if m else ""
