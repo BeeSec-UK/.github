@@ -120,13 +120,19 @@ jobs:
                   and not says_prompt(raw)):
               print("::notice title=PR description::A Dependabot pull request, so the sections are not required.")
               sys.exit(0)
-          def section(name):
-              m = re.search(r"^##[ \t]+" + re.escape(name) + r"[ \t]*$(.*?)(?=^##[ \t]|\Z)", body, re.I | re.M | re.S)
+          def section(name, text=None):
+              m = re.search(r"^##[ \t]+" + re.escape(name) + r"[ \t]*$(.*?)(?=^##[ \t]|\Z)", body if text is None else text, re.I | re.M | re.S)
+              return m.group(1).strip() if m else ""
+          def fenced(text):
+              m = re.search(r"^```[^\n]*\n(.*?)^```", section("Claude test prompt", text), re.M | re.S)
               return m.group(1).strip() if m else ""
           errors = [f"'## {n}' is empty. Review alerts go to the author until it is filled in."
                     for n in ("What it does", "Try it on dev") if not section(n)]
-          m = re.search(r"^```[^\n]*\n(.*?)^```", section("Claude test prompt"), re.M | re.S)
-          prompt = m.group(1).strip() if m else ""
+          prompt = fenced(body)
+          # A fence shows '<!-- -->' as plain text, and the reviewer reads the
+          # raw body, so the host and credential checks also read the prompt
+          # cut from the raw body, comments and all (#62 review, F5).
+          seen = prompt + "\n" + fenced(raw)
           placeholders = re.findall(r"<(?:role|PR URL|dev URL|step|result|dev host[^>]*|for example[^>]*|refused[^>]*)>", prompt)
           if not prompt:
               errors.append("'## Claude test prompt' has no fenced prompt.")
@@ -134,8 +140,8 @@ jobs:
               errors.append(f"The Claude test prompt still has {len(placeholders)} template placeholder(s), such as {placeholders[0]}.")
           # Only the dev environment and GitHub may be named. A prod host, or a
           # host whose environment cannot be told, is refused.
-          hosts = set(re.findall(r"https?://([a-z0-9.-]+)", prompt, re.I))
-          hosts |= set(re.findall(r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:beesec\.co\.uk|azurewebsites\.net|azurestaticapps\.net|azure-api\.net))\b", prompt, re.I))
+          hosts = set(re.findall(r"https?://([a-z0-9.-]+)", seen, re.I))
+          hosts |= set(re.findall(r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:beesec\.co\.uk|azurewebsites\.net|azurestaticapps\.net|azure-api\.net))\b", seen, re.I))
           def dev(h):
               h = h.lower().rstrip(".")
               if "prod" in h:
@@ -159,7 +165,7 @@ jobs:
               r"(?i)\b(AccountKey|SharedAccessKey|SharedAccessSignature)=",
               r"(?i)[?&](sig|code)=[A-Za-z0-9%._-]{16,}",
           ]
-          if any(re.search(x, prompt) for x in secret):
+          if any(re.search(x, seen) for x in secret):
               errors.append("The Claude test prompt holds something credential-shaped. Remove it: the reviewer signs in themselves.")
           for e in errors:
               print(f"::error title=PR description::{e}")
