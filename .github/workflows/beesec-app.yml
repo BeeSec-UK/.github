@@ -1214,19 +1214,32 @@ jobs:
           # false match only fails closed. Ruff reads these in any case and
           # spacing, so the match ignores both. A blanket
           # `# noqa` or `# ruff: noqa` with no codes is PGH004's, below.
+          #
+          # A reason is at least ten characters, so a single letter is not one
+          # (#39 review). File names and line text come from the PR, so they are
+          # escaped before they go into an annotation.
+          esc() { local s=${1//%/%25}; s=${s//$'\r'/%0D}; s=${s//$'\n'/%0A}; printf '%s' "$s"; }
+          escp() { local s; s=$(esc "$1"); s=${s//:/%3A}; s=${s//,/%2C}; printf '%s' "$s"; }
           bad=0
           refuse() {  # message, pattern
             while IFS= read -r at; do
               [ -n "$at" ] || continue
-              echo "::error file=${at%%:*},line=$(echo "$at" | cut -d: -f2)::$1: $at"
+              echo "::error file=$(escp "${at%:*}"),line=${at##*:}::$(esc "$1: $at")"
               bad=$((bad + 1))
             done < <(grep -inHE -- "$2" "${files[@]}" | cut -d: -f1,2 || true)
           }
           C='[A-Z]+[0-9]+'; SEP='[[:space:],]+'; SC='(^|[^A-Z0-9])S[0-9]+'
-          refuse "a '# noqa' on a security rule must give its reason after the code" \
-            "#[[:space:]]*noqa[[:space:]]*:[[:space:]]*($C$SEP)*S[0-9]+($SEP$C)*[[:space:],]*\$"
-          refuse "a '# ruff: disable[...]' of a security rule must give its reason after the bracket" \
-            "#[[:space:]]*ruff[[:space:]]*:[[:space:]]*disable[[:space:]]*\\[([^]]*[^A-Z0-9])?S[0-9]+[^]]*\\][[:space:]]*\$"
+          refuse "a '# noqa' on a security rule must give its reason, ten characters or more, after the code" \
+            "#[[:space:]]*noqa[[:space:]]*:[[:space:]]*($C$SEP)*S[0-9]+($SEP$C)*[[:space:],]*.{0,9}[[:space:]]*\$"
+          refuse "a '# ruff: disable[...]' of a security rule must give its reason, ten characters or more, after the bracket" \
+            "#[[:space:]]*ruff[[:space:]]*:[[:space:]]*disable[[:space:]]*\\[([^]]*[^A-Z0-9])?S[0-9]+[^]]*\\][[:space:]]*.{0,9}[[:space:]]*\$"
+          # Every security suppression is shown, so the reviewer sees each one and
+          # its reason whether or not it is refused (#39 review).
+          while IFS= read -r hit; do
+            [ -n "$hit" ] || continue
+            f=${hit%%:*}; rest=${hit#*:}; n=${rest%%:*}; text=${rest#*:}
+            echo "::notice file=$(escp "$f"),line=${n}::$(esc "security suppression: ${text#"${text%%[![:space:]]*}"}")"
+          done < <(grep -inHE -- "#[[:space:]]*noqa[[:space:]]*:[^#]*$SC|#[[:space:]]*ruff[[:space:]]*:[[:space:]]*disable[[:space:]]*\\[[^]]*$SC" "${files[@]}" || true)
           refuse "a file-level noqa may not exempt a security rule, so suppress it on its line with a reason" \
             "#[[:space:]]*(ruff|flake8)[[:space:]]*:[[:space:]]*noqa[[:space:]]*:[^#]*$SC"
 
