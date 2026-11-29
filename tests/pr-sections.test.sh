@@ -62,5 +62,27 @@ check 08b-edited.json                  fail "8b. a person's edit of a Dependabot
 check 08c-reopened.json                fail "8c. a person's reopen of a Dependabot PR fails"
 check 09-wrong-id.json                 fail "9. a dependabot[bot] with another id fails"
 
+# The phrase "Claude test prompt" in any markup takes the skip away, not
+# only a column-0 '##' heading (#59, docs/remediation/issue-59.md). Each is
+# fixture 1's body with a prod-host prompt under one more form.
+check 10a-indented.json                fail "10a. an indented heading"
+check 10b-level3.json                  fail "10b. a level-3 heading"
+check 10c-html-heading.json            fail "10c. an <h2> heading"
+check 10d-in-comment.json              fail "10d. a heading inside an HTML comment"
+check 10e-setext.json                  fail "10e. a setext heading"
+check 10f-bold.json                    fail "10f. bold text"
+check 10g-bold-in-word.json            fail "10g. bold inside a word"
+check 10h-comment-between.json         fail "10h. a comment between words"
+check 10i-nbsp.json                    fail "10i. &nbsp; between words"
+check 10j-zero-width.json              fail "10j. a zero-width space inside a word"
+check 10k-inline-link.json             fail "10k. an inline link around a word"
+check 10l-reference-link.json          fail "10l. a reference link around a word"
+check 10m-entities.json                fail "10m. entities that decode to a tag-shaped phrase"
+check 10n-full-width.json              fail "10n. full-width letters"
+check 10o-cgj.json                     fail "10o. a combining grapheme joiner inside a word"
+# The sender is tested in full, as the author is.
+check 11-sender-wrong-id.json          fail "11. a dependabot[bot] sender with another id fails"
+check 12-sender-user-type.json         fail "12. a User-type dependabot[bot] sender fails"
+
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
 [ "$fails" -eq 0 ]
