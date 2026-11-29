@@ -43,32 +43,61 @@ def moving_fetches(wf):
     bad = []
     for j, st in steps_of(wf):
         u = str(st.get("uses", ""))
-        if u and not u.startswith("./") and "@" in u and not SHA.match(u.rpartition("@")[2]):
+        # An image is decided by check 4, by its digest.
+        if u and not u.startswith(("./", "docker://")) and "@" in u and not SHA.match(u.rpartition("@")[2]):
             bad.append(f"{j}: uses {u}")
-        ref = (st.get("with") or {}).get("ref")
+        w = st.get("with") or {}
+        ref = w.get("ref")
         if isinstance(ref, str) and ref.strip() and "${{" not in ref and not SHA.match(ref.strip()):
             bad.append(f"{j}: with ref {ref}")
+        # An expression is fine when it reads a value, not when it holds a
+        # literal such as ${{ 'main' }} (#55 review, L2).
+        # An empty '' is a comparison or a fallback to the default, not a ref.
+        if isinstance(ref, str) and "${{" in ref and any(
+                l and not SHA.match(l) for l in re.findall(r"'([^']*)'", ref)):
+            bad.append(f"{j}: with ref {ref} holds a literal")
+        # Another repository with no ref is its default branch.
+        if w.get("repository") and not (isinstance(ref, str) and SHA.match(ref.strip())):
+            bad.append(f"{j}: checks out {w['repository']} at {ref or 'its default branch'}")
         run = str(st.get("run", ""))
         for m in RAW.finditer(run):
             if not SHA.match(m.group(1)):
                 bad.append(f"{j}: run fetches {m.group(0)}")
         if HEADS.search(run):
             bad.append(f"{j}: run fetches a refs/heads URL")
+        for m in re.finditer(r"[?&]ref=([^&\s\"'#]+)", run):
+            if not SHA.match(m.group(1)):
+                bad.append(f"{j}: run fetches at ref={m.group(1)}")
+        if re.search(r"\bgit\s+(?:-\S+\s+)*(?:clone|fetch)\b[^\n]*(?:https?://(?:www\.)?github\.com|git@github\.com:)", run):
+            bad.append(f"{j}: run clones or fetches a GitHub repository")
     return bad
 
+ACTION = re.compile(r"^[\w.-]+/[\w.-]+(?:/[^@\s]*)?@[0-9a-f]{40}$")
+IMAGE = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
 def unpinned_actions(wf, text, f):
-    # 4. Every uses: is local or a 40-hex commit with a # comment. Read from
-    # the raw lines, because the comment is not in the parsed YAML.
-    bad = []
+    # 4. Every uses: is local, an action at a 40-hex commit, or an image at a
+    # sha256 digest, decided on the parsed values (#55 review, L1). The tag
+    # comment is read from the raw lines, because it is not in the parsed
+    # YAML, and the two counts must agree, so a uses: the line reader cannot
+    # see, such as a flow mapping or 'uses :', fails rather than slips by.
+    bad, parsed = [], []
+    for j, st in steps_of(wf):
+        u = str(st.get("uses", "")).strip()
+        if not u or u.startswith("./"):
+            continue
+        parsed.append(u)
+        if not (ACTION.match(u) or IMAGE.match(u)):
+            bad.append(f"{f} {j}: {u} is not pinned by commit or digest")
+    lines = 0
     for n, line in enumerate(text.splitlines(), 1):
         m = re.match(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$", line)
-        if not m:
+        if not m or m.group(1).strip("'\"").startswith("./"):
             continue
-        u, rest = m.group(1), m.group(2)
-        if u.startswith("./"):
-            continue
-        if not (SHA.match(u.rpartition("@")[2]) and re.match(r"^\s+#\s*\S", rest)):
-            bad.append(f"{f}:{n} {u}")
+        lines += 1
+        if not re.match(r"^\s+#\s*\S", m.group(2)):
+            bad.append(f"{f}:{n} {m.group(1)} has no tag comment")
+    if lines != len(parsed):
+        bad.append(f"{f}: {len(parsed)} uses values but {lines} plain 'uses:' lines, so one is written in a form the comment check cannot read")
     return bad
 
 # 7. No run: script installs a Python package by name at whatever version is

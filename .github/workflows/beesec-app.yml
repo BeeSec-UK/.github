@@ -1027,7 +1027,8 @@ jobs:
       - name: Install API dependencies
         if: needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''
         run: |
-          python -m pip install --upgrade pip
+          # The pip setup-python ships, pinned by that action's commit. An
+          # upgrade would run whatever pip is latest (#55 review, L3).
           pip install -r ${{ inputs.requirements_path }} ${{ inputs.extra_pip }}
 
       - name: Backend tests (pytest)
@@ -1317,7 +1318,9 @@ jobs:
 
       - name: Vendor dependencies into the package
         run: |
-          python -m pip install --upgrade pip
+          # No upgrade of pip: this job logs in to prod next, so it runs the
+          # pip setup-python ships, pinned by that action's commit, never
+          # whatever pip is latest (#55 review, L3).
           pip install \
             --platform manylinux2014_x86_64 \
             --implementation cp \
