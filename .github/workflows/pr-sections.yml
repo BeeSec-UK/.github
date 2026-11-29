@@ -72,11 +72,13 @@ jobs:
               return re.sub(r"\s+", " ", t).casefold()
           def uncomment(t):
               # A scan rather than a regex, so many unclosed '<!--' cost
-              # linear time. An unclosed comment is left as text.
+              # linear time. An unclosed comment is left as text. The close is
+              # looked for from just after '<!', so '<!-->' and '<!--->' are
+              # whole empty comments, as GitHub reads them (#62 review, F2).
               out, i = [], 0
               while True:
                   j = t.find("<!--", i)
-                  k = t.find("-->", j + 4) if j >= 0 else -1
+                  k = t.find("-->", j + 2) if j >= 0 else -1
                   if k < 0:
                       out.append(t[i:])
                       return "".join(out)
