@@ -145,6 +145,15 @@ check 16b-secret-split-heading.json      fail "16b. a password under a comment-s
 # 'https:' with one slash or none still names a host (#62 review, F9).
 check 17a-scheme-one-slash.json          fail "17a. 'https:/' and a host" "names a host that is not dev"
 check 17b-scheme-no-slash.json           fail "17b. 'https:' and a host" "names a host that is not dev"
+# Browsers drop a tab or line break inside a URL, so one after 'https:' still
+# names the host that follows, and a scheme with nothing read after it is
+# refused (#62 review, F10).
+check 18a-scheme-tab.json                fail "18a. 'https:', a tab and a host" "names a host that is not dev"
+check 18b-slash-tab-slash.json           fail "18b. 'https:/', a tab, '/' and a host" "names a host that is not dev"
+check 18c-scheme-newline.json            fail "18c. 'https:', a line break and a host" "names a host that is not dev"
+# A password anywhere in the body is refused, whatever its heading does
+# (#62 review round four, honeycomb-11).
+check 19a-secret-indented-heading-decoy.json fail "19a. a password under an indented, comment-split heading with a clean section after" "credential-shaped"
 
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
 [ "$fails" -eq 0 ]
