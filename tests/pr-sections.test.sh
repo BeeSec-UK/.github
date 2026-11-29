@@ -92,6 +92,10 @@ check 10t-dots.json                    fail "10t. 'Claude.test.prompt'"
 check 10u-tag-split-by-newline.json    fail "10u. a <span> split by a newline inside a word"
 check 10v-br-split-by-newline.json     fail "10v. a <br> split by a newline between words"
 check 10w-tag-attr-newline.json        fail "10w. a <b> whose attribute is on the next line"
+# '<!-->' and '<!--->' are whole empty comments to GitHub, so the text after
+# them shows and must not be read as inside a comment (#62 review, F2).
+check 10x-empty-comment.json           fail "10x. a heading after '<!-->'"
+check 10y-empty-comment-dash.json      fail "10y. a heading after '<!--->'"
 
 # A hostile body at GitHub's 65,536-character limit, all unmatched '[', '<a',
 # '<!--', '<' or '&', must finish in seconds, not run into the job's 2-minute
