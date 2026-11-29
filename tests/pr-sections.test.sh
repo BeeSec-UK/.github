@@ -124,6 +124,19 @@ check 12-sender-user-type.json         fail "12. a User-type dependabot[bot] sen
 check 13a-host-in-comment.json         fail "13a. a prod host inside a comment in the prompt" "names a host that is not dev"
 check 13b-host-after-empty-comment.json fail "13b. a prod host after '<!-->' in the prompt" "names a host that is not dev"
 check 13c-secret-in-comment.json       fail "13c. a password inside a comment in the prompt" "credential-shaped"
+# The raw prompt is read from its first heading to the end, so a '## ' line,
+# a decoy section or a fence line inside a comment cannot cut it short
+# (#62 review, F7).
+check 14a-host-heading-in-comment.json   fail "14a. a prod host after a '## ' line in a comment in the fence" "names a host that is not dev"
+check 14b-host-decoy-section.json        fail "14b. a prod host after a decoy prompt section in a comment" "names a host that is not dev"
+check 14c-host-fence-in-comment.json     fail "14c. a prod host after a fence line in a comment" "names a host that is not dev"
+check 14a-secret-heading-in-comment.json fail "14a. a password after a '## ' line in a comment in the fence" "credential-shaped"
+check 14b-secret-decoy-section.json      fail "14b. a password after a decoy prompt section in a comment" "credential-shaped"
+check 14c-secret-fence-in-comment.json   fail "14c. a password after a fence line in a comment" "credential-shaped"
+# Every authority is read, not only what follows 'https://' (#62 review, F6).
+check 15a-userinfo.json                  fail "15a. a dev-looking userinfo before '@' and another host" "names a host that is not dev"
+check 15b-protocol-relative.json         fail "15b. a '//host' with no scheme" "names a host that is not dev"
+check 15c-backslashes.json               fail "15c. 'https:' and backslashes" "names a host that is not dev"
 
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
 [ "$fails" -eq 0 ]
