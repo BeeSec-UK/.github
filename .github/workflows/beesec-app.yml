@@ -235,10 +235,12 @@ on:
       trust_pr_gate:
         description: >-
           On a push to main that is the squash merge of a pull request, skip
-          the tests when the pushed commit's TREE is the tree the PR's head
-          already passed the gate on: the same files, byte for byte, so the
-          same tests would give the same answer. A PR merged behind main has
-          a different tree and is tested again. Needs `pull-requests: read`
+          the tests when the pushed commit's TREE is a tree the gate already
+          passed on for the PR's head: the same files, byte for byte, so the
+          same tests would give the same answer. On a pull_request the gate
+          tests the merge ref, not the head, so its check run names the tree
+          it tested, and only that name is trusted (#48). A PR merged behind
+          main has a different tree and is tested again. Needs `pull-requests: read`
           and `checks: read` in the caller's permissions; without them, or on
           any API failure, the tests run as before. Opt-in per caller.
         type: boolean
@@ -362,6 +364,7 @@ jobs:
       sha: ${{ github.sha }}
       ref_sha: ${{ steps.target.outputs.ref_sha }}
       ref_run: ${{ inputs.ref != '' }}
+      tested_tree: ${{ steps.tree.outputs.tested_tree }}
     steps:
       # The commit this run tests, resolved once so every job checks out the
       # same bytes even if the branch moves mid-run. See the `ref` input.
@@ -464,6 +467,32 @@ jobs:
             echo "### Tested \`$REF\` at \`$sha\`"
             echo "This run's check runs attach to \`$SHA\`, the commit it was dispatched on, not to the commit tested."
           } >> "$GITHUB_STEP_SUMMARY"
+      # The tree the gate will test, so the gate jobs can carry it in their
+      # names. On a pull_request github.sha is refs/pull/<n>/merge, not the
+      # head, and the check run is recorded on the head. trust_pr_gate on a
+      # later push matches this tree, never the head's (#48). A failed lookup
+      # names no tree, and a push then re-tests rather than trusting.
+      - id: tree
+        env:
+          REF_SHA: ${{ steps.target.outputs.ref_sha }}
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          c=${REF_SHA:-$SHA}
+          tree=""
+          if [[ $c =~ ^[0-9a-f]{40}$ ]]; then
+            tree=$(curl -sS --max-time 20 -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+                     "https://api.github.com/repos/$REPO/git/commits/$c" 2>/dev/null \
+                   | jq -r '.tree.sha // empty' 2>/dev/null) || tree=""
+          fi
+          if [[ $tree =~ ^[0-9a-f]{40}$ ]]; then
+            echo "the gate tests tree $tree, of $c"
+            echo "tested_tree=$tree" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::could not read the tree the gate tests, so its check run names none and trust_pr_gate will not skip a push on it"
+          fi
       - id: status-token
         if: inputs.prefer_runner != '' && vars.RUNNER_STATUS_APP_ID != ''
         continue-on-error: true
@@ -592,10 +621,19 @@ jobs:
               t2=$(gh_api "repos/$REPO/git/commits/$head" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
               if [ -n "$t1" ] && [ "$t1" = "$t2" ]; then
                 runs=$(gh_api "repos/$REPO/commits/$head/check-runs?per_page=100" 2>/dev/null) || runs=""
-                ok_py=$(printf '%s' "$runs" | jq -r '[.check_runs[]?|select(.name|test("Tests \\(pytest"))|.conclusion]|first // empty' 2>/dev/null || echo "")
+                # The gate tested the merge ref, so the head's tree says
+                # nothing about what ran. Trust only a passing gate named for
+                # this tree: the whole name, or a caller's job name and " / "
+                # in front of it (#48).
+                passed() {
+                  printf '%s' "$runs" | jq -r --arg n "$1 tree $t1" \
+                    'if [.check_runs[]? | select((.name == $n or (.name | endswith(" / " + $n))) and .conclusion == "success")] | length > 0 then "success" else "none" end' \
+                    2>/dev/null || echo ""
+                }
+                ok_py=$(passed "Tests (pytest + web gate)")
                 ok_web=success
                 if [ "$HAS_WEB" = "true" ] && [ "$PARALLEL_WEB" = "true" ]; then
-                  ok_web=$(printf '%s' "$runs" | jq -r '[.check_runs[]?|select(.name|test("Tests \\(web gate"))|.conclusion]|first // empty' 2>/dev/null || echo "")
+                  ok_web=$(passed "Tests (web gate)")
                 fi
                 if [ "$ok_py" = "success" ] && [ "$ok_web" = "success" ]; then
                   tests=false
@@ -782,7 +820,8 @@ jobs:
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
 
   gate:
-    name: Tests (pytest + web gate)
+    # Named for the tree it tests, which trust_pr_gate matches (#48).
+    name: ${{ needs.pick.outputs.tested_tree != '' && format('Tests (pytest + web gate) tree {0}', needs.pick.outputs.tested_tree) || 'Tests (pytest + web gate)' }}
     needs: pick
     if: needs.pick.outputs.tests == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
@@ -1073,7 +1112,7 @@ jobs:
   # runner, and the org's cost rule is that nothing under two minutes gets
   # to be its own job.
   gate_web:
-    name: Tests (web gate)
+    name: ${{ needs.pick.outputs.tested_tree != '' && format('Tests (web gate) tree {0}', needs.pick.outputs.tested_tree) || 'Tests (web gate)' }}
     needs: pick
     if: inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
