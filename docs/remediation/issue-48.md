@@ -14,7 +14,7 @@ The gate's check run carries the tree it tested, and the trust matches on that t
 
 - `pick` gains an output, `tested_tree`: the tree of the commit the gate will check out. That is `ref_sha` when `inputs.ref` is set, and `github.sha` otherwise, which on `pull_request` is the merge commit. It is read with the `git/commits` API that the trust block already uses, and it is empty when the lookup fails.
 - `gate` and `gate_web` put it in their job names: `Tests (pytest + web gate) tree <sha>` and `Tests (web gate) tree <sha>`. Their check runs carry the name, so the tested tree outlives the run with no new permission and no new action.
-- On `push`, the trust looks for a successful check run on the head whose name is exactly the gate's prefix followed by `tree <t1>`. If none matches, the tests run. The comparison of `t1` with the head's tree stays as a cheap first filter.
+- On `push`, the trust looks for a successful check run on the head whose name ends with the gate's own name followed by `tree <t1>`. A reusable workflow's check runs carry the caller's job name in front, as `<caller job> / Tests (pytest + web gate) tree <sha>`, so the match is anchored at the end of the name, never an equality. The trust selects a successful run for that tree, in place of today's `first`, which takes whichever gate run is listed first. If none matches, the tests run. The comparison of `t1` with the head's tree stays as a cheap first filter.
 - A check run named without a tree, from before this change, never matches. Every caller re-tests on its first push after taking the change, once, and the trust then works as before.
 
 Nothing in the estate reads these job names except the trust block. A search of `/opt/beesec` finds them only in two capability maps, as prose.
@@ -29,7 +29,7 @@ Alternatives considered:
 
 `tests/trust.test.sh`, new. It lifts the trust block out of the parsed `beesec-app.yml`, the way `tests/dispatch-ref.test.sh` lifts its step, and runs it against a stubbed `gh_api`:
 
-1. A head whose tree equals `t1`, with a passing check run named for a different tree, must leave the tests on. This fails on `main` today and is committed first.
+1. A head whose tree equals `t1`, with a passing check run named for a different tree, must leave the tests on. This fails on `main` today and is committed first. The stubbed check runs use the caller-prefixed form, `<caller job> / Tests (pytest + web gate) tree <sha>`.
 2. A passing check run named `tree <t1>` must skip the tests.
 3. A failing check run named `tree <t1>`, and a check run with no tree in its name, must leave the tests on.
 4. `gate` and `gate_web` name the tree from `needs.pick.outputs.tested_tree`, and `pick` sets it from `ref_sha` when `inputs.ref` is set.
@@ -49,4 +49,11 @@ The fix waits for #55, which rewrites `beesec-app.yml` heavily for #53. Starting
 
 ## Execution plan
 
-Pending: written by the issue creator after peer review approves this plan.
+Written by the issue creator, the .github chat for pkcrisp, after the reviewer bot approved the plan at f2b3df0. This is under the standing approval for plans. The bot's two implementation points are folded into Fix and Proving test above. The fix PR is based on `main`, says `Refs #48`, and commits its failing test first.
+
+| ID | Outcome | Depends on | Owner | Model | h | Forecast tokens | Gate on dev |
+|---|---|---|---|---|---|---|---|
+| GH-fix-48.1 | `tests/trust.test.sh` committed failing first, then `pick`'s `tested_tree`, the tree in both gate job names and the anchored trust match, in one PR | #55 merged | github-1 | Opus | 2 | 4 M | The new test is red, then green on the branch. pr-tests on `main` is green after the merge |
+| GH-fix-48.2 | The dev proof on the next ordinary merge of a `trust_pr_gate` caller that runs `beesec-app.yml` at `@main` or at a pin taking .1 | .1 | github-1 checks, that app's chat merges | Opus | 0.5 | 1 M | The three points under Proof on dev, each captured on #48 |
+
+That is about 2.5 hours and 5 M tokens. No dedicated caller merge is made for the proof.
