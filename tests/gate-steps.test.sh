@@ -212,6 +212,38 @@ for j in ("gate", "gate_web"):
                f"{j}: {n} matches its hash",
                f"{j}: {n} changed",
                "update its hash in STEP in this test if the change is meant")
+# Every input a gate or gate_web job reads, as defined on main minus its
+# description. A default flows into a step's run: or if:, so changing one
+# changes what the gate runs with no step changing (audit-1 on #76).
+INPUTS = {
+    'apt_packages': {'type': 'string', 'default': ''},
+    'extra_gate_script': {'type': 'string', 'default': ''},
+    'extra_pip': {'type': 'string', 'default': 'pytest'},
+    'has_web': {'type': 'boolean', 'default': True},
+    'node_version': {'type': 'string', 'default': '20'},
+    'npm_install_command': {'type': 'string', 'default': 'npm ci'},
+    'parallel_web_gate': {'type': 'boolean', 'default': False},
+    'pytest_args': {'type': 'string', 'default': '-q'},
+    'pytest_workdir': {'type': 'string', 'default': 'api'},
+    'python_version': {'type': 'string', 'default': '3.11'},
+    'ref': {'type': 'string', 'default': ''},
+    'requirements_path': {'type': 'string', 'default': 'api/requirements.txt'},
+    'run_vitest': {'type': 'boolean', 'default': True},
+    'typecheck_command': {'type': 'string', 'default': 'npx tsc -b'},
+    'vitest_command': {'type': 'string', 'default': 'npx vitest run'},
+}
+
+# 10. Each input the gate reads is as pinned, and the gate reads no other.
+import re
+defined = (wf.get(True) or {}).get("workflow_call", {}).get("inputs", {}) or {}
+read = set()
+for j in ("gate", "gate_web"):
+    read |= set(re.findall(r"inputs\.([A-Za-z0-9_]+)", json.dumps(jobs[j])))
+for n in sorted(read | set(INPUTS)):
+    got = {k: v for k, v in (defined.get(n) or {}).items() if k != "description"}
+    check(f"input {n} is as pinned", n in INPUTS and n in read and got == INPUTS[n],
+          f"want {INPUTS.get(n)!r}, got {got!r}, read by the gate: {n in read}")
+
 PY
 
 python3 "$T/check.py" "$WF" > "$T/out" 2>&1
