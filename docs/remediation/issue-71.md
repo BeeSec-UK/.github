@@ -45,4 +45,10 @@ There is no runtime effect. The only risk is a test that refuses a later, legiti
 
 ## Execution plan
 
-Pending: written by the issue creator after peer review approves this plan.
+| ID | Outcome | Depends on | Owner | Model | h | Forecast tokens | Gate on dev |
+|---|---|---|---|---|---|---|---|
+| GH-fix-71.1 | The self-test is committed, with the three mutated copies run through today's checks, and it is red | #70 merged, this plan merged | beesec-factory-2 | Opus | 0.5 | 1 M | `pr-tests` on the fix branch is red at the test commit, and the self-test names each probe that was not refused |
+| GH-fix-71.2 | Exact `if:` comparison and the unknown-step rule, so each probe is refused and the real workflow passes | .1 | beesec-factory-2 | Opus | 0.5 | 1 M | `pr-tests` is green at the fix PR's head |
+| GH-fix-71.3 | Review on the fix PR by a chat other than the author. It is a guard on CI, so it is a security pass | .2 | beesec-audit-2, or a review chat named by orchestrator-development | Opus | 0.25 | 0.5 M | A COMMENT review with verdict approve at the fix PR's head |
+
+GH-fix-71.1 and .2 go in one fix PR, based on `main` after #70 merges, with the self-test as its first commit. It says `Refs #71` and names no closing keyword. `beesec-app.yml` is not touched, so no caller is affected. #71 is closed by hand once the fix PR merges and `pr-tests` on `main` is green, because this repository has no prod.
