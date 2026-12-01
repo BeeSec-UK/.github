@@ -242,7 +242,8 @@ on:
           it tested, and only that name is trusted (#48). A PR merged behind
           main has a different tree and is tested again. Only the gate job of the
           caller's own pull_request run on that head counts, a run that called
-          this beesec-app.yml at the same sha, never a check run by name (#80).
+          this beesec-app.yml at the same sha, for the PR that landed into the
+          default branch, never a check run by name (#80).
           Needs `pull-requests: read`, `checks: read` and `actions: read` in the
           caller's permissions; without them, or on any API failure, the tests
           run as before. Opt-in per caller.
@@ -568,6 +569,7 @@ jobs:
           # called, and the caller's workflow file, to find its PR run.
           RUN_ID: ${{ github.run_id }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -u
           api=true; web=true; swa=true; infra=false; reason="everything: gates off"
@@ -622,7 +624,9 @@ jobs:
 
           tests=true
           if [ "$TRUST" = "true" ] && [ "$EVENT" = "push" ]; then
-            head=$(gh_api "repos/$REPO/commits/$SHA/pulls" 2>/dev/null | jq -r '[.[]|select(.merged_at!=null)][0].head.sha // empty' 2>/dev/null || echo "")
+            pr=$(gh_api "repos/$REPO/commits/$SHA/pulls" 2>/dev/null | jq -r '[.[]|select(.merged_at!=null)][0] // empty | "\(.number // "") \(.base.ref // "") \(.head.sha // "")"' 2>/dev/null || echo "")
+            read -r pr_num pr_base head <<< "$pr" || true
+            head=${head:-}
             if [ -n "$head" ]; then
               t1=$(gh_api "repos/$REPO/git/commits/$SHA" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
               t2=$(gh_api "repos/$REPO/git/commits/$head" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
@@ -646,10 +650,18 @@ jobs:
                   '[.referenced_workflows[]? | select(.path | startswith($x)) | .sha] | unique | if length == 1 then .[0] else empty end' \
                   2>/dev/null || echo "")
                 cands=""
-                if [ -n "$own_path" ] && [ -n "$gate_sha" ]; then
+                # The run must be for the PR that landed, into the default
+                # branch: a second PR from the same head into a side branch
+                # would otherwise supply it. A run with no pull requests, as
+                # for a fork's PR, is not trusted.
+                case "${pr_num:-}" in ''|*[!0-9]*) pr_num="" ;; esac
+                if [ -n "$own_path" ] && [ -n "$gate_sha" ] && [ -n "$pr_num" ] \
+                   && [ -n "${DEFAULT_BRANCH:-}" ] && [ "${pr_base:-}" = "$DEFAULT_BRANCH" ]; then
                   cands=$(gh_api "repos/$REPO/actions/runs?head_sha=$head&event=pull_request&per_page=100" 2>/dev/null | jq -r \
                     --arg h "$head" --arg p "$own_path" --arg s "$gate_sha" --arg x "$prefix" \
+                    --argjson n "$pr_num" --arg b "$DEFAULT_BRANCH" \
                     '.workflow_runs[]? | select(.head_sha == $h and .event == "pull_request" and .path == $p)
+                      | select(any(.pull_requests[]?; .number == $n and .base.ref == $b))
                       | select(any(.referenced_workflows[]?; (.path | startswith($x)) and .sha == $s))
                       | "\(.id) \(.check_suite_id) \(.conclusion)"' \
                     2>/dev/null || echo "")

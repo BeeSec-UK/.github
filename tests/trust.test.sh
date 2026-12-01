@@ -51,7 +51,7 @@ cat > "$T/bin/curl" <<'EOF'
 for a in "$@"; do url=$a; done
 case "$url" in
   */commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pulls)
-    echo '[{"merged_at":"2026-11-30T00:00:00Z","head":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]' ;;
+    echo '[{"number":12,"merged_at":"2026-11-30T00:00:00Z","base":{"ref":"main"},"head":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]' ;;
   */git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|*/git/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)
     echo '{"tree":{"sha":"1111111111111111111111111111111111111111"}}' ;;
   */git/commits/cccccccccccccccccccccccccccccccccccccccc)
@@ -67,7 +67,7 @@ case "$url" in
   */actions/runs/41/jobs*)
     jq '{jobs: .check_runs}' "$STUB_RUNS" ;;
   */actions/runs\?*)
-    echo '{"workflow_runs":[{"id":41,"path":".github/workflows/pipeline.yml","event":"pull_request","head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","conclusion":"success","check_suite_id":410,"referenced_workflows":[{"path":"BeeSec-UK/.github/.github/workflows/beesec-app.yml@main","sha":"5555555555555555555555555555555555555555"}]}]}' ;;
+    echo '{"workflow_runs":[{"id":41,"path":".github/workflows/pipeline.yml","event":"pull_request","head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","conclusion":"success","check_suite_id":410,"pull_requests":[{"number":12,"base":{"ref":"main"}}],"referenced_workflows":[{"path":"BeeSec-UK/.github/.github/workflows/beesec-app.yml@main","sha":"5555555555555555555555555555555555555555"}]}]}' ;;
   */check-suites/410)
     echo '{"id":410,"app":{"slug":"github-actions"}}' ;;
   *) echo '{"message":"Not Found"}' ;;
@@ -87,7 +87,7 @@ scope() {
   ( export PATH="$T/bin:$PATH" STUB_RUNS="$T/runs.json" PATH_GATES=false TRUST=true \
       HAS_WEB=false SWA_PATHS= PARALLEL_WEB=false TOKEN=x REPO=BeeSec-UK/app EVENT=push \
       SHA=$PUSHED BEFORE= PR_BASE= PR_HEAD= GITHUB_OUTPUT="$T/out" \
-      RUN_ID=777 WORKFLOW_REF=BeeSec-UK/app/.github/workflows/pipeline.yml@refs/heads/main
+      RUN_ID=777 WORKFLOW_REF=BeeSec-UK/app/.github/workflows/pipeline.yml@refs/heads/main DEFAULT_BRANCH=main
     for kv in "$@"; do export "${kv?}"; done
     : > "$T/out"
     bash "$T/scope.sh" > "$T/log" 2>&1

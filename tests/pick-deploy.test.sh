@@ -50,7 +50,7 @@ PICK_STEP = [
     ('tree', '4e3ab5a07cb1c2cec7b5054777ca79013e022da1d72fcff4a811bfb84ee6fa86'),
     ('status-token', 'e0ffd1947ad766116a0d2ac5e951a9a67d4250ac496ae4c73ac406e31db71443'),
     ('pick', 'ea485f7e9aeaf4a02ce7dd2d4dcf4beaa7950c88c8627a6726902a3f7a04a0a7'),
-    ('scope', 'f4e1fcacb0ed47d6f04779cb4b3fefff95e937db701848952f5b4ed78fd47357'),
+    ('scope', '7fa06fa1e0da2fd7890aea363373701490df518e370a9323662f40d99a8eefbd'),
     ('Reclaim the workspace from a root-owned build', '68857b5e4ee82a2940665dd3ce6df1c9e18f31a3589fea19bbd1121df2a17c8e'),
     ('actions/checkout@11d5960a326750d5838078e36cf38b85af677262', '6676d5d3cfa20188a57a0d302610917fbedf78adaa0a7640eaaaf67019568b32'),
     ('Secret scan (gitleaks), because the gate is skipped', '3ce3c9ddf539b17f9e200567f78db23aa62bcd084fb2361293dfe8c22742d8ee'),
