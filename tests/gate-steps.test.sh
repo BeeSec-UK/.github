@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the test steps of beesec-app.yml's gate and gate_web jobs (#68).
+# Tests for the test steps of beesec-app.yml's gate and gate_web jobs (#68, #71).
 # A failing suite must not skip the suites after it, so a tests-first commit
 # shows every new test red in CI. A broken checkout, secret scan or install
 # must still stop the tests, and any red step must still fail the job.
@@ -22,9 +22,10 @@ jobs = wf["jobs"]
 def check(name, ok, why=""):
     print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else ": " + why))
 
-TESTS = ["Backend tests (pytest)", "Typecheck", "Frontend tests (vitest)", "Repo-specific gates"]
-# The condition that chooses each suite, as on main before #68. The fix
-# wraps it and must not change it, so no caller runs a suite it did not.
+# Every step allowed after ready, mapped to the condition that chose it on
+# main before #68, or None where it had none. The fix wraps it and must not
+# change it, so no caller runs a suite it did not. A new step after ready
+# has to be added here, guard and all, before this test passes (#71).
 KEEP = {
     "gate": {
         "Backend tests (pytest)": "needs.pick.outputs.api == 'true'",
@@ -33,53 +34,58 @@ KEEP = {
         "Repo-specific gates": "inputs.extra_gate_script != ''",
     },
     "gate_web": {
+        "Typecheck": None,
         "Frontend tests (vitest)": "inputs.run_vitest",
     },
 }
+GUARD = "!cancelled() && steps.ready.outcome == 'success'"
+
+def norm(x):
+    return " ".join(str(x).split())
+
+def expected(c):
+    # Exact, so no other operator, order or extra clause passes.
+    return norm("${{ " + GUARD + (f" && ({c})" if c else "") + " }}")
 
 def is_setup(st):
     n = st.get("name", "")
     return n.startswith("Set up ") or n.startswith("Install ")
 
-def cond(st):
-    return " ".join(str(st.get("if", "")).split())
+def label(st):
+    return st.get("name") or st.get("uses") or repr(st)
 
 for j in ("gate", "gate_web"):
     steps = jobs[j]["steps"]
-    names = [s.get("name", s.get("uses", "")) for s in steps]
+    names = [label(s) for s in steps]
     ready = [i for i, s in enumerate(steps) if s.get("id") == "ready"]
     # 1. A ready step, with no if:, so a failed earlier step skips it.
     check(f"{j}: has one step with id ready", len(ready) == 1, repr(names))
     r = ready[0] if len(ready) == 1 else None
     if r is not None:
         check(f"{j}: ready has no if:", "if" not in steps[r], repr(steps[r].get("if")))
-    # 2. Every setup step comes before ready, and before every test step.
-    first_test = min((i for i, s in enumerate(steps) if s.get("name") in TESTS), default=len(steps))
+    # 2. Every setup step comes before ready.
     for i, s in enumerate(steps):
         if is_setup(s):
             check(f"{j}: {s['name']} comes before ready", r is not None and i < r, f"step {i}, ready is step {r}")
-            check(f"{j}: {s['name']} comes before every test step", i < first_test, f"step {i}, first test is step {first_test}")
-    # 3. Every test step comes after ready and is guarded.
-    for i, s in enumerate(steps):
-        if s.get("name") in TESTS:
-            c = cond(s)
-            check(f"{j}: {s['name']} comes after ready", r is not None and i > r, f"step {i}, ready is step {r}")
-            check(f"{j}: {s['name']} runs unless cancelled", "!cancelled()" in c, repr(c))
-            check(f"{j}: {s['name']} needs ready", "steps.ready.outcome == 'success'" in c, repr(c))
-            check(f"{j}: {s['name']} uses no always()", "always()" not in c, repr(c))
-
-for j in ("gate", "gate_web"):
-    by = {s.get("name"): s for s in jobs[j]["steps"]}
-    for t in TESTS:
-        if t not in by:
+    # 3. Every step after ready is known, and its if: is exactly the guard
+    #    around its suite condition.
+    after = steps[r + 1:] if r is not None else []
+    seen = {}
+    for s in after:
+        n = label(s)
+        seen[n] = seen.get(n, 0) + 1
+        if n not in KEEP[j]:
+            check(f"{j}: {n} is a known step after ready", False,
+                  "unknown step after ready, add its expected if: to this test")
             continue
-        s = by[t]
-        # 4. A red suite still fails the job.
-        check(f"{j}: {t} has no continue-on-error", "continue-on-error" not in s, repr(s.get("continue-on-error")))
-    # 5. The condition that picks each suite is unchanged.
-    for t, want in KEEP[j].items():
-        check(f"{j}: {t} keeps its suite condition", t in by and want in cond(by[t]), repr(cond(by.get(t, {}))))
-    # No job-level continue-on-error either.
+        want, got = expected(KEEP[j][n]), norm(s.get("if", ""))
+        check(f"{j}: {n} has the exact if:", got == want, f"want {want!r}, got {got!r}")
+    for n in KEEP[j]:
+        check(f"{j}: {n} appears once after ready", seen.get(n, 0) == 1, f"seen {seen.get(n, 0)} times")
+    # 4. A red suite still fails the job: no continue-on-error on any step,
+    #    nor on the job.
+    for s in steps:
+        check(f"{j}: {label(s)} has no continue-on-error", "continue-on-error" not in s, repr(s.get("continue-on-error")))
     check(f"{j}: the job has no continue-on-error", "continue-on-error" not in jobs[j], repr(jobs[j].get("continue-on-error")))
 PY
 
