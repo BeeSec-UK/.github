@@ -82,4 +82,10 @@ There is no runtime effect. A later, legitimate change to a pinned part of the g
 
 ## Execution plan
 
-Pending: written by the issue creator after peer review approves this plan.
+| ID | Outcome | Depends on | Owner | Model | h | Forecast tokens | Gate on dev |
+|---|---|---|---|---|---|---|---|
+| GH-fix-74.1 | The self-test gains the control, the named targets and the twelve probes, with `check.py` unchanged, and it is red | this plan merged | beesec-factory-2 | Opus | 0.75 | 1.5 M | `pr-tests` on the fix branch is red at the test commit: the control passes, and the self-test names each of the twelve probes as not refused |
+| GH-fix-74.2 | `JOB_IF`, `JOB`, `TOP`, `BEFORE`, `STEP` and the `run:` text checks in `check.py`, so every probe is refused on its target | .1 | beesec-factory-2 | Opus | 1 | 2 M | `pr-tests` is green at the fix PR's head, and the self-test shows each probe refused on its named target |
+| GH-fix-74.3 | Security pass on the fix PR by a chat other than the author, because the test guards CI | .2 | beesec-audit-1 or beesec-audit-2, as orchestrator-development names | Opus | 0.5 | 1 M | A COMMENT review with verdict approve at the fix PR's head |
+
+GH-fix-74.1 and .2 go in one fix PR, based on `main`, with the test commit first. It says `Refs #74` and names no closing keyword. `beesec-app.yml` is not touched, so no caller is affected. #74 is closed by hand once the fix PR merges and `pr-tests` on `main` is green, because this repository has no prod.
