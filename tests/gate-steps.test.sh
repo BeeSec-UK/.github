@@ -299,6 +299,18 @@ wf = load(); wf["env"] = {"PYTEST_ADDOPTS": "--collect-only"}
 save(wf, "workflow-env", "top-level key env not allowed")
 wf = load(); wf["defaults"] = {"run": {"shell": "true {0}"}}
 save(wf, "workflow-defaults", "top-level key defaults not allowed")
+# #74, audit-1 on #76. An input's default flows into a step's run: or if:,
+# so a changed default changes what the gate runs with no step changing.
+def default(wf, name, value):
+    wf[True]["workflow_call"]["inputs"][name]["default"] = value
+wf = load(); default(wf, "pytest_args", "--collect-only")
+save(wf, "input-pytest-args", "input pytest_args is as pinned")
+wf = load(); default(wf, "typecheck_command", "true")
+save(wf, "input-typecheck-command", "input typecheck_command is as pinned")
+wf = load(); default(wf, "run_vitest", False)
+save(wf, "input-run-vitest", "input run_vitest is as pinned")
+wf = load(); default(wf, "vitest_command", "true")
+save(wf, "input-vitest-command", "input vitest_command is as pinned")
 targets.close()
 PY
 
@@ -320,7 +332,7 @@ if [ -f "$T/targets" ]; then
       echo "FAIL  self-test: probe $probe is not refused on '$target'"; fails=$((fails + 1))
     fi
   done < "$T/targets"
-  [ "$(grep -c . "$T/targets")" -eq 16 ] || { echo "FAIL  self-test: expected the control and 15 probes"; fails=$((fails + 1)); }
+  [ "$(grep -c . "$T/targets")" -eq 20 ] || { echo "FAIL  self-test: expected the control and 19 probes"; fails=$((fails + 1)); }
 fi
 
 echo
