@@ -13,7 +13,8 @@ trap 'rm -rf "$T"' EXIT
 
 [ -f "$WF" ] || { echo "FAIL  $WF is missing"; exit 1; }
 
-python3 - "$WF" > "$T/out" 2>&1 <<'PY'
+# The checks, as a file, so the self-test below can run them on other copies.
+cat > "$T/check.py" <<'PY'
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 jobs = wf["jobs"]
@@ -81,11 +82,62 @@ for j in ("gate", "gate_web"):
     # No job-level continue-on-error either.
     check(f"{j}: the job has no continue-on-error", "continue-on-error" not in jobs[j], repr(jobs[j].get("continue-on-error")))
 PY
+
+python3 "$T/check.py" "$WF" > "$T/out" 2>&1
 rc=$?
 cat "$T/out"
 fails=$(grep -c '^FAIL\|Error' "$T/out")
 # A crash in the checker counts as a failure even if it printed no FAIL line.
 [ "$rc" -eq 0 ] || { echo "FAIL  the checker exited $rc"; fails=$((fails + 1)); }
+
+# Self-test (#71). Each copy below breaks the guard in a way that would let a
+# suite run after a failed install, or skip after a red suite. The checks must
+# refuse every one, so weakening them turns this test red.
+python3 - "$WF" "$T" <<'PY' || { echo "FAIL  could not write the mutated copies"; fails=$((fails + 1)); }
+import sys, yaml
+wf_path, out = sys.argv[1], sys.argv[2]
+
+def load():
+    return yaml.safe_load(open(wf_path))
+
+def step(wf, job, name):
+    return next(s for s in wf["jobs"][job]["steps"] if s.get("name") == name)
+
+def save(wf, probe):
+    with open(f"{out}/probe-{probe}.yml", "w") as f:
+        yaml.safe_dump(wf, f, sort_keys=False)
+
+# 1. An || after the suite condition, so vitest runs whatever ready says.
+wf = load()
+s = step(wf, "gate", "Frontend tests (vitest)")
+s["if"] = s["if"].rstrip().removesuffix("}}").rstrip() + " || inputs.run_vitest }}"
+save(wf, "or-run-vitest")
+
+# 2. !cancelled() || in place of !cancelled() &&, so the gate runs unguarded.
+wf = load()
+s = step(wf, "gate", "Repo-specific gates")
+s["if"] = s["if"].replace("!cancelled() &&", "!cancelled() ||", 1)
+save(wf, "cancelled-or")
+
+# 3. A new step after ready with no if:, so a red suite skips it.
+wf = load()
+steps = wf["jobs"]["gate"]["steps"]
+r = next(i for i, s in enumerate(steps) if s.get("id") == "ready")
+steps.insert(r + 1, {"name": "Lint", "run": "npm run lint"})
+save(wf, "unguarded-lint")
+PY
+for probe in or-run-vitest cancelled-or unguarded-lint; do
+  copy="$T/probe-$probe.yml"
+  if [ ! -f "$copy" ]; then
+    echo "FAIL  self-test: probe $probe was not written"; fails=$((fails + 1)); continue
+  fi
+  python3 "$T/check.py" "$copy" > "$T/probe.out" 2>&1
+  if grep -q '^FAIL' "$T/probe.out"; then
+    echo "PASS  self-test: probe $probe is refused"
+  else
+    echo "FAIL  self-test: probe $probe is not refused"; fails=$((fails + 1))
+  fi
+done
 
 echo
 [ "$fails" -eq 0 ] && echo "all passed" || echo "$fails failed"
