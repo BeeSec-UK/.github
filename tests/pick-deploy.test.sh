@@ -23,8 +23,12 @@ jobs = wf["jobs"]
 def check(name, ok, why=""):
     print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else ": " + why))
 
-check("the workflow has pick, deploy_frontend and deploy_api",
-      all(j in jobs for j in ("pick", "deploy_frontend", "deploy_api")), repr(list(jobs)))
+# The job set, exactly and in order (audit-1 on #79). A new job could
+# deploy with no gate clause, so adding one has to update this test, and
+# then this test or gate-steps.test.sh has to pin its gating.
+JOBS = ["pick", "gate", "gate_web", "deploy_frontend", "deploy_api"]
+check("the workflow's jobs are exactly as pinned", list(jobs) == JOBS,
+      f"want {JOBS!r}, got {list(jobs)!r}")
 # Every value below is main's at the time of #77.
 PICK_OUTPUTS = {
     'labels': '${{ steps.pick.outputs.labels }}',
