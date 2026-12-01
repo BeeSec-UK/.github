@@ -27,7 +27,16 @@ Each turns the gate off, or makes a suite green whatever it finds. The reviewer 
 | `vitest-wd` | vitest's `working-directory` set to `web/empty` |
 | `scan-env` | the secret scan given an `env:` entry |
 
-So pinning `run:` and `if:` alone is not enough. Any key of a step can change what it does. An unmutated round-trip copy gives 0 `FAIL` today, but nothing asserts that.
+Its re-review at 5769943 found four more, at job and workflow level, that also give 0 `FAIL`:
+
+| Probe | Change |
+|---|---|
+| `gate-defaults-shell` | `jobs.gate.defaults.run.shell: 'true {0}'` |
+| `gate-env` | `jobs.gate.env.PYTEST_ADDOPTS: --collect-only` |
+| `workflow-env` | the same `env:` at the top of the workflow |
+| `workflow-defaults` | the same `defaults:` at the top of the workflow |
+
+So pinning `run:` and `if:` alone is not enough. Any key of a step, of the job around it, or of the workflow can change what a step does. An unmutated round-trip copy gives 0 `FAIL` today, but nothing asserts that.
 
 ## Fix
 
@@ -36,15 +45,17 @@ In `tests/gate-steps.test.sh`, in `check.py`:
 1. **`JOB_IF`.** It pins the exact job `if:` of `gate` and `gate_web`, after whitespace is normalised, to their values on `main`:
    - `gate`: `needs.pick.outputs.tests == 'true'`;
    - `gate_web`: `inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'`.
+   - **`JOB`.** It also pins the sha256 of each of `gate` and `gate_web` minus `steps` and `name`. On `main` that is `needs`, `if`, `runs-on` and `timeout-minutes`. So a job-level `env:`, `defaults:`, `continue-on-error`, `container:` or any other key fails as "`<job>`: job settings changed".
+   - **`TOP`.** It asserts that the workflow's top-level keys are exactly `name`, `on` and `jobs`, as on `main`. So a top-level `env:` or `defaults:` fails as "top-level key `<k>` not allowed". `on`, with its many inputs, is not hashed, because inputs are added often and none of them changes what a step runs without a step or a job condition also changing.
 2. **`BEFORE`.** It lists every step before `ready` in each job, in order, by label, with its exact `if:`, or none. A step before `ready` that is unknown, missing or out of order fails. So removing the secret scan or turning it off fails, and so does moving a setup step.
-3. **`STEP`.** It pins the sha256 of every step in both jobs, before and after `ready`. The hash is taken over the whole step minus `name`, with every key included: `run`, `shell`, `env`, `working-directory`, `with`, `uses`, `if`, `id`, `timeout-minutes` and any other. The step is serialised as JSON with sorted keys, after whitespace inside strings is normalised. A key added, removed or changed on any step fails as "`<job>: <step>` changed: update its hash in this test if the change is meant". A hash keeps the long secret-scan script out of the test, while any edit to it still fails until the hash is updated in the same PR, where a reviewer sees it.
+3. **`STEP`.** It pins the sha256 of every step in both jobs, before and after `ready`. The hash is taken over the whole step minus `name`, with every key included: `run`, `shell`, `env`, `working-directory`, `with`, `uses`, `if`, `id`, `timeout-minutes` and any other. The step is serialised as JSON with sorted keys and hashed exactly as parsed, with no whitespace normalisation. Collapsing whitespace would let a newline in a script become a space, which changes what the shell runs. The `yaml.safe_dump` round trip in the self-test keeps every string's value, which the control checks. A key added, removed or changed on any step fails as "`<job>: <step>` changed: update its hash in this test if the change is meant". A hash keeps the long secret-scan script out of the test, while any edit to it still fails until the hash is updated in the same PR, where a reviewer sees it.
 4. **Readable checks kept.** The exact `if:` checks from #71 stay, and each test step's `run:` is also checked as text, for example `python -m pytest ${{ inputs.pytest_args }}`. So the commonest weakenings fail with a message that says what moved, not only a hash mismatch.
 
 In the self-test:
 
 5. **A control.** An unmutated copy written by the same `yaml.safe_dump` must give 0 `FAIL`. If it does not, the self-test fails before any probe is counted.
-6. **Targeted refusals.** Each probe names the check it targets, such as `gate: the job if:`, `gate: Backend tests (pytest) has the exact run:` or `gate: Backend tests (pytest) changed`. It passes only if that check prints `FAIL`. The three probes from #71 get targets too.
-7. **The eight probes above** are added beside #71's three.
+6. **Targeted refusals.** Each probe names the check it targets, such as `gate: the job if:`, `gate: Backend tests (pytest) has the exact run:`, `gate: Backend tests (pytest) changed`, `gate: job settings changed` or `top-level key env not allowed`. It passes only if that check prints `FAIL`. The three probes from #71 get targets too.
+7. **The twelve probes above** are added beside #71's three.
 
 Alternatives considered:
 
@@ -55,7 +66,7 @@ Alternatives considered:
 
 ## Proving test
 
-At the test commit, the self-test gains the control, the targets and the eight probes, and `check.py` is unchanged. The eight probes are not refused, so `pr-tests` is red, and the control passes. At the fix commit, `check.py` gains `JOB_IF`, `BEFORE`, `STEP` and the `run:` text checks. Every probe is then refused on its target, the control still passes, and the real workflow passes.
+At the test commit, the self-test gains the control, the targets and the twelve probes, and `check.py` is unchanged. The twelve probes are not refused, so `pr-tests` is red, and the control passes. At the fix commit, `check.py` gains `JOB_IF`, `JOB`, `TOP`, `BEFORE`, `STEP` and the `run:` text checks. Every probe is then refused on its target, the control still passes, and the real workflow passes.
 
 ## Out of scope
 
