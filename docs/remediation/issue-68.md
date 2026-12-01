@@ -53,4 +53,12 @@ Reverting the fix PR restores today's behaviour. Callers that pin a commit are u
 
 ## Execution plan
 
-Pending: written by the issue creator after peer review approves this plan.
+| ID | Outcome | Depends on | Owner | Model | h | Forecast tokens | Gate on dev |
+|---|---|---|---|---|---|---|---|
+| GH-fix-68.1 | `tests/gate-steps.test.sh` committed, with cases 1 to 3 red | this plan merged | beesec-factory-2 | Opus | 0.5 | 1 M | `pr-tests` on the fix branch shows cases 1 to 3 red at the test commit |
+| GH-fix-68.2 | `ready` step, setup moved ahead, and the test steps guarded in `gate` and `gate_web`, so every case passes | .1 | beesec-factory-2 | Opus | 1 | 2 M | `pr-tests` green at the fix PR's head |
+| GH-fix-68.3 | Security pass on the fix PR by a chat other than the author, because it is a CI change every caller takes | .2 | review chat named by orchestrator-development | Opus | 0.5 | 1 M | A COMMENT review with verdict approve at the fix PR's head |
+| GH-fix-68.4 | The operator's own approval and the merge | .3 | – pkcrisp, the operator | – | 0.25 | – | The operator approves at the current head. Every app's CI takes `beesec-app.yml@main`, so a bot or relayed approval does not count |
+| GH-fix-68.5 | Dev proof on a hivemind scratch branch, then the branch deleted | .4 | beesec-factory-2 | Opus | 0.5 | 1 M | A red commit shows pytest, Typecheck, vitest and Repo-specific gates all run, none `skipped`, and the job `failure`. A green commit shows the job green |
+
+GH-fix-68.1 and .2 go in one fix PR, with the failing test as its first commit. It says `Refs #68` and names no closing keyword. #68 is closed by hand after the .5 proof, because this repository has no prod.
