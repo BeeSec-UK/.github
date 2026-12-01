@@ -203,6 +203,12 @@ save(wf, "path-gates-default", "input path_gates is as pinned")
 
 wf = load(); scope(wf).setdefault("env", {})["SKIP"] = "${{ vars.SKIP_GATE }}"
 save(wf, "pick-new-var", "pick: the vars and secrets it references are as pinned")
+
+# audit-1 on #79. A new job that deploys with no gate clause at all.
+wf = load()
+wf["jobs"]["deploy_other"] = {"needs": ["pick"], "runs-on": "ubuntu-latest",
+                              "steps": [{"run": "echo deploying"}]}
+save(wf, "new-deploy-job", "the workflow's jobs are exactly as pinned")
 targets.close()
 PY
 
@@ -224,7 +230,7 @@ if [ -f "$T/targets" ]; then
       echo "FAIL  self-test: probe $probe is not refused on '$target'"; fails=$((fails + 1))
     fi
   done < "$T/targets"
-  [ "$(grep -c . "$T/targets")" -eq 10 ] || { echo "FAIL  self-test: expected the control and 9 probes"; fails=$((fails + 1)); }
+  [ "$(grep -c . "$T/targets")" -eq 11 ] || { echo "FAIL  self-test: expected the control and 10 probes"; fails=$((fails + 1)); }
 fi
 
 echo
