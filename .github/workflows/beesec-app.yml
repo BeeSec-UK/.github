@@ -1070,13 +1070,6 @@ jobs:
           # upgrade would run whatever pip is latest (#55 review, L3).
           pip install -r ${{ inputs.requirements_path }} ${{ inputs.extra_pip }}
 
-      - name: Backend tests (pytest)
-        if: needs.pick.outputs.api == 'true'
-        working-directory: ${{ inputs.pytest_workdir }}
-        env:
-          APP_ENV: local
-        run: python -m pytest ${{ inputs.pytest_args }}
-
       - name: Set up Node
         if: inputs.has_web && !inputs.parallel_web_gate && (needs.pick.outputs.web == 'true' || inputs.extra_gate_script != '')
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -1091,18 +1084,36 @@ jobs:
         working-directory: web
         run: ${{ inputs.npm_install_command }}
 
+      # Every setup step is above this line and every test step below it
+      # (#68). ready has no if:, so it runs only when the checkout, the
+      # secret scan and each setup step succeeded or were skipped by their
+      # own condition. Each test step runs on !cancelled() and ready, so a
+      # red suite no longer skips the suites after it, and a broken install
+      # still stops them all. No step has continue-on-error, so any red
+      # step still fails the job.
+      - name: Gate setup done
+        id: ready
+        run: "true"
+
+      - name: Backend tests (pytest)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (needs.pick.outputs.api == 'true') }}
+        working-directory: ${{ inputs.pytest_workdir }}
+        env:
+          APP_ENV: local
+        run: python -m pytest ${{ inputs.pytest_args }}
+
       - name: Typecheck
-        if: inputs.has_web && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.has_web && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true') }}
         working-directory: web
         run: ${{ inputs.typecheck_command }}
 
       - name: Frontend tests (vitest)
-        if: inputs.has_web && inputs.run_vitest && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.has_web && inputs.run_vitest && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true') }}
         working-directory: web
         run: ${{ inputs.vitest_command }}
 
       - name: Repo-specific gates
-        if: inputs.extra_gate_script != ''
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.extra_gate_script != '') }}
         run: ${{ inputs.extra_gate_script }}
 
   # The web half of the gate as its own job, when the caller asks for it.
@@ -1149,12 +1160,24 @@ jobs:
         working-directory: web
         run: ${{ inputs.npm_install_command }}
 
+      # Every setup step is above this line and every test step below it
+      # (#68). ready has no if:, so it runs only when the checkout and
+      # each setup step succeeded or were skipped by their own condition.
+      # Each test step runs on !cancelled() and ready, so a red suite no
+      # longer skips the suites after it, and a broken install
+      # still stops them all. No step has continue-on-error, so any red
+      # step still fails the job.
+      - name: Gate setup done
+        id: ready
+        run: "true"
+
       - name: Typecheck
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         working-directory: web
         run: ${{ inputs.typecheck_command }}
 
       - name: Frontend tests (vitest)
-        if: inputs.run_vitest
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.run_vitest) }}
         working-directory: web
         run: ${{ inputs.vitest_command }}
 
