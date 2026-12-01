@@ -58,6 +58,18 @@ case "$url" in
     echo '{"tree":{"sha":"2222222222222222222222222222222222222222"}}' ;;
   */commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs*)
     cat "$STUB_RUNS" ;;
+  # Since #80 the trust reads the caller's own PR run and its jobs, not
+  # check runs. Here that run is genuine, and its jobs are the names and
+  # conclusions in $STUB_RUNS, so the cases below test the tree matching.
+  # tests/trust-identity.test.sh tests which run is trusted.
+  */actions/runs/777)
+    echo '{"id":777,"referenced_workflows":[{"path":"BeeSec-UK/.github/.github/workflows/beesec-app.yml@main","sha":"5555555555555555555555555555555555555555"}]}' ;;
+  */actions/runs/41/jobs*)
+    jq '{jobs: .check_runs}' "$STUB_RUNS" ;;
+  */actions/runs\?*)
+    echo '{"workflow_runs":[{"id":41,"path":".github/workflows/pipeline.yml","event":"pull_request","head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","conclusion":"success","check_suite_id":410,"referenced_workflows":[{"path":"BeeSec-UK/.github/.github/workflows/beesec-app.yml@main","sha":"5555555555555555555555555555555555555555"}]}]}' ;;
+  */check-suites/410)
+    echo '{"id":410,"app":{"slug":"github-actions"}}' ;;
   *) echo '{"message":"Not Found"}' ;;
 esac
 EOF
@@ -74,7 +86,8 @@ print(json.dumps({"check_runs": [{"name": a.rsplit(":", 1)[0], "conclusion": a.r
 scope() {
   ( export PATH="$T/bin:$PATH" STUB_RUNS="$T/runs.json" PATH_GATES=false TRUST=true \
       HAS_WEB=false SWA_PATHS= PARALLEL_WEB=false TOKEN=x REPO=BeeSec-UK/app EVENT=push \
-      SHA=$PUSHED BEFORE= PR_BASE= PR_HEAD= GITHUB_OUTPUT="$T/out"
+      SHA=$PUSHED BEFORE= PR_BASE= PR_HEAD= GITHUB_OUTPUT="$T/out" \
+      RUN_ID=777 WORKFLOW_REF=BeeSec-UK/app/.github/workflows/pipeline.yml@refs/heads/main
     for kv in "$@"; do export "${kv?}"; done
     : > "$T/out"
     bash "$T/scope.sh" > "$T/log" 2>&1

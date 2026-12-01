@@ -240,9 +240,12 @@ on:
           same tests would give the same answer. On a pull_request the gate
           tests the merge ref, not the head, so its check run names the tree
           it tested, and only that name is trusted (#48). A PR merged behind
-          main has a different tree and is tested again. Needs `pull-requests: read`
-          and `checks: read` in the caller's permissions; without them, or on
-          any API failure, the tests run as before. Opt-in per caller.
+          main has a different tree and is tested again. Only the gate job of the
+          caller's own pull_request run on that head counts, a run that called
+          this beesec-app.yml at the same sha, never a check run by name (#80).
+          Needs `pull-requests: read`, `checks: read` and `actions: read` in the
+          caller's permissions; without them, or on any API failure, the tests
+          run as before. Opt-in per caller.
         type: boolean
         default: false
 
@@ -298,7 +301,7 @@ on:
           contents: read only: a push run's gate keeps its checkout
           credentials, so a poisoned cache entry would get the GITHUB_TOKEN
           with whatever that job grants. So a listed repo does not set
-          trust_pr_gate, which needs pull-requests: read and checks: read,
+          trust_pr_gate, which needs pull-requests: read, checks: read and actions: read,
           and which would also count a ref run's green check, attached to
           main's head rather than the commit tested.
           A ref run saves no GitHub cache, because it runs in main's cache
@@ -561,6 +564,10 @@ jobs:
           BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          # trust_pr_gate (#80): this run, to read which beesec-app.yml it
+          # called, and the caller's workflow file, to find its PR run.
+          RUN_ID: ${{ github.run_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
           set -u
           api=true; web=true; swa=true; infra=false; reason="everything: gates off"
@@ -620,26 +627,62 @@ jobs:
               t1=$(gh_api "repos/$REPO/git/commits/$SHA" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
               t2=$(gh_api "repos/$REPO/git/commits/$head" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
               if [ -n "$t1" ] && [ "$t1" = "$t2" ]; then
-                runs=$(gh_api "repos/$REPO/commits/$head/check-runs?per_page=100" 2>/dev/null) || runs=""
                 # The gate tested the merge ref, so the head's tree says
-                # nothing about what ran. Trust only a passing gate named for
-                # this tree: the whole name, or a caller's job name and " / "
-                # in front of it (#48).
-                passed() {
-                  printf '%s' "$runs" | jq -r --arg n "$1 tree $t1" \
-                    'if [.check_runs[]? | select((.name == $n or (.name | endswith(" / " + $n))) and .conclusion == "success")] | length > 0 then "success" else "none" end' \
-                    2>/dev/null || echo ""
-                }
-                ok_py=$(passed "Tests (pytest + web gate)")
-                ok_web=success
-                if [ "$HAS_WEB" = "true" ] && [ "$PARALLEL_WEB" = "true" ]; then
-                  ok_web=$(passed "Tests (web gate)")
+                # nothing about what ran: the gate's job is named for the
+                # tree it tested (#48). And a check run is only a name, which
+                # any job, or a step calling the Checks API, can make. So
+                # trust only the gate job of the caller's own pull_request
+                # run on the PR head, a github-actions run that called this
+                # beesec-app.yml at the sha this run uses, read from that
+                # run's own jobs list (#80). Any failure to read, any other
+                # run of the pipeline on the head that did not pass, or any
+                # doubt, runs the tests. Needs actions: read and checks: read.
+                prefix="BeeSec-UK/.github/.github/workflows/beesec-app.yml@"
+                own_path=""
+                case "${WORKFLOW_REF:-}" in
+                  "$REPO"/*@*) own_path=${WORKFLOW_REF#"$REPO"/}; own_path=${own_path%%@*} ;;
+                esac
+                gate_sha=$(gh_api "repos/$REPO/actions/runs/${RUN_ID:-0}" 2>/dev/null | jq -r --arg x "$prefix" \
+                  '[.referenced_workflows[]? | select(.path | startswith($x)) | .sha] | unique | if length == 1 then .[0] else empty end' \
+                  2>/dev/null || echo "")
+                cands=""
+                if [ -n "$own_path" ] && [ -n "$gate_sha" ]; then
+                  cands=$(gh_api "repos/$REPO/actions/runs?head_sha=$head&event=pull_request&per_page=100" 2>/dev/null | jq -r \
+                    --arg h "$head" --arg p "$own_path" --arg s "$gate_sha" --arg x "$prefix" \
+                    '.workflow_runs[]? | select(.head_sha == $h and .event == "pull_request" and .path == $p)
+                      | select(any(.referenced_workflows[]?; (.path | startswith($x)) and .sha == $s))
+                      | "\(.id) \(.check_suite_id) \(.conclusion)"' \
+                    2>/dev/null || echo "")
                 fi
-                if [ "$ok_py" = "success" ] && [ "$ok_web" = "success" ]; then
+                job_passed() {
+                  printf '%s' "$jobs" | jq -r --arg n "$1 tree $t1" \
+                    'if [.jobs[]? | select((.name == $n or (.name | endswith(" / " + $n))) and .conclusion == "success")] | length > 0 then "yes" else "no" end' \
+                    2>/dev/null || echo "no"
+                }
+                verdict=none; seen=0
+                while read -r id suite con; do
+                  [ -n "$id" ] || continue
+                  seen=$((seen + 1))
+                  app=$(gh_api "repos/$REPO/check-suites/$suite" 2>/dev/null | jq -r '.app.slug // empty' 2>/dev/null || echo "")
+                  jobs=$(gh_api "repos/$REPO/actions/runs/$id/jobs?per_page=100" 2>/dev/null) || jobs=""
+                  ok=no
+                  if [ "$con" = "success" ] && [ "$app" = "github-actions" ] && [ "$(job_passed "Tests (pytest + web gate)")" = "yes" ]; then
+                    ok=yes
+                    if [ "$HAS_WEB" = "true" ] && [ "$PARALLEL_WEB" = "true" ] && [ "$(job_passed "Tests (web gate)")" != "yes" ]; then
+                      ok=no
+                    fi
+                  fi
+                  if [ "$ok" = "yes" ]; then
+                    [ "$verdict" = "none" ] && verdict=success
+                  else
+                    verdict=failed
+                  fi
+                done <<< "$cands"
+                if [ "$verdict" = "success" ]; then
                   tests=false
                   reason="$reason; tree $t1 already passed the gate on PR head ${head:0:7}"
                 else
-                  reason="$reason; PR head ${head:0:7} shares the tree but its gate was '$ok_py'/'$ok_web', testing again"
+                  reason="$reason; PR head ${head:0:7} shares the tree but no run of ${own_path:-the calling pipeline} there passed this gate ($seen checked), testing again"
                 fi
               else
                 reason="$reason; PR head ${head:0:7} has a different tree, testing again"
