@@ -62,4 +62,24 @@ A PR can change its own caller pipeline, including the inputs it passes to the g
 
 ## Execution plan
 
-Pending: written by the issue creator after peer review approves this plan.
+| ID | Outcome | Depends on | Owner | Model | h | Forecast tokens | Gate on dev |
+|---|---|---|---|---|---|---|---|
+| GH-fix-80.1 | `tests/trust-identity.test.sh` committed with the seven cases and its fixtures, and it is red | this plan in `main` | beesec-factory-2 | Opus | 1 | 2 M | `pr-tests` on the fix branch is red at the test commit on the four red cases in the table, and `tests/trust.test.sh` still passes |
+| GH-fix-80.2 | `passed()` replaced by the run-and-jobs check in the `scope` step, the input's description and the `:301` comment say `actions: read`, and `PICK_STEP`'s `scope` hash is updated | .1 | beesec-factory-2 | Opus | 2 | 4 M | `pr-tests` is green at the fix PR's head, with all seven cases, `trust.test.sh` and `pick-deploy.test.sh` passing |
+| GH-fix-80.3 | Security pass on the trust-gate code | .2 | beesec-audit-1 | Opus | 0.75 | 1.5 M | A COMMENT review with verdict approve at the fix PR's head |
+| GH-fix-80.4 | The operator's own approval and the merge, because every caller takes `beesec-app.yml@main` | .3 | – pkcrisp, the operator | – | 0.25 | – | The operator approves at the current head. A bot or relayed approval does not count |
+| GH-fix-80.5 | apiary's pipeline adds `actions: read` to its `permissions:`, one PR in apiary | .4 | apiary's own chat, as orchestrator-development names it | Haiku | 0.25 | 0.15 M | apiary's next merged PR logs `tree … already passed the gate on PR head …` in `pick`, and its gate job is skipped |
+| GH-fix-80.6 | apiculture's pipeline adds `actions: read` to its `permissions:`, one PR in apiculture | .4 | apiculture's own chat, as orchestrator-development names it | Haiku | 0.25 | 0.15 M | apiculture's next merged PR logs `tree … already passed the gate on PR head …` in `pick`, and its gate job is skipped |
+| GH-fix-80.7 | apitoxin's pipeline adds `actions: read` to its `permissions:`, one PR in apitoxin | .4 | apitoxin's own chat, as orchestrator-development names it | Haiku | 0.25 | 0.15 M | apitoxin's next merged PR logs `tree … already passed the gate on PR head …` in `pick`, and its gate job is skipped |
+| GH-fix-80.8 | beehive's pipeline adds `actions: read` to its `permissions:`, one PR in beehive | .4 | beehive's own chat, as orchestrator-development names it | Haiku | 0.25 | 0.15 M | beehive's next merged PR logs `tree … already passed the gate on PR head …` in `pick`, and its gate job is skipped |
+| GH-fix-80.9 | honeycomb's pipeline adds `actions: read` to its `permissions:`, one PR in honeycomb | .4 | honeycomb's own chat, as orchestrator-development names it | Haiku | 0.25 | 0.15 M | honeycomb's next merged PR logs `tree … already passed the gate on PR head …` in `pick`, and its gate job is skipped |
+| GH-fix-80.10 | nectar's pipeline adds `actions: read` to its `permissions:`, one PR in nectar | .4 | nectar's own chat, as orchestrator-development names it | Haiku | 0.25 | 0.15 M | nectar's next merged PR logs `tree … already passed the gate on PR head …` in `pick`, and its gate job is skipped |
+| GH-fix-80.11 | propolis's pipeline adds `actions: read` to its `permissions:`, one PR in propolis | .4 | propolis's own chat, as orchestrator-development names it | Haiku | 0.25 | 0.15 M | propolis's next merged PR logs `tree … already passed the gate on PR head …` in `pick`, and its gate job is skipped |
+| GH-fix-80.12 | varroa's pipeline adds `actions: read` to its `permissions:`, one PR in varroa | .4 | varroa's own chat, as orchestrator-development names it | Haiku | 0.25 | 0.15 M | varroa's next merged PR logs `tree … already passed the gate on PR head …` in `pick`, and its gate job is skipped |
+| GH-fix-80.13 | Dev proof on one opted-in caller with `actions: read`, and on one without | .4 and one of .5 to .12 | beesec-factory-2 | Opus | 0.5 | 1 M | On the caller with `actions: read`, a merged PR's push skips the gate with the trust line. On a caller without it, the push logs that the runs could not be read, and the gate runs. Neither is prod |
+
+GH-fix-80.1 and .2 go in one fix PR in this repository, based on `main`, with the test commit first. It says `Refs #80` and names no closing keyword.
+
+GH-fix-80.5 to .12 are one PR in each app, each `Refs BeeSec-UK/.github#80`, opened only after .4 is in `main`. Until then, the option goes on working as it does today. Each widens that app's CI token by `actions: read` alone. If the operator treats that as a permission change, each waits for the operator's own approval as well as the app's reviewer.
+
+#80 is closed by hand after GH-fix-80.13, because this repository has no prod.
