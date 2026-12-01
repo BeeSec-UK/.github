@@ -87,6 +87,131 @@ for j in ("gate", "gate_web"):
     for s in steps:
         check(f"{j}: {label(s)} has no continue-on-error", "continue-on-error" not in s, repr(s.get("continue-on-error")))
     check(f"{j}: the job has no continue-on-error", "continue-on-error" not in jobs[j], repr(jobs[j].get("continue-on-error")))
+
+# --- #74: pin the rest of the gate. Every value below is main's at the time
+# of #74. A change to any of them fails here until the table is updated in
+# the same PR, so a reviewer sees the gate's change twice.
+import hashlib, json
+
+def digest(obj):
+    # Exact, as parsed: no whitespace normalisation, because turning a
+    # newline in a script into a space changes what the shell runs.
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+def check2(ok, passed, failed, why=""):
+    print(("PASS  " + passed) if ok else ("FAIL  " + failed + (": " + why if why else "")))
+
+# 5. Only name, on and jobs at the top of the workflow. PyYAML reads the key
+#    on as the boolean True, as tests/pr-tests.test.sh also allows.
+TOP = ("name", True, "jobs")
+extra = [k for k in wf if k not in TOP]
+for k in extra:
+    check2(False, "", f"top-level key {k} not allowed", "a top-level env: or defaults: reaches every step")
+if not extra:
+    check2(True, "the workflow has only name, on and jobs at the top", "")
+
+JOB_IF = {
+    'gate': "needs.pick.outputs.tests == 'true'",
+    'gate_web': "inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'",
+}
+JOB = {
+    'gate': '8d24b58228107a07fa19903da504f1d7dcd813ecd094e3ee4b7d6957bafae604',
+    'gate_web': '4a036f0fcd49407b670e113d314aedd96471356deb8063b3a0889059fb25323e',
+}
+# Every step before ready, in order, with its exact if:, or None for none.
+BEFORE = {
+    'gate': [
+        ('Reclaim the workspace from a root-owned build', None),
+        ('actions/checkout@11d5960a326750d5838078e36cf38b85af677262', None),
+        ('Secret scan (gitleaks)', None),
+        ('Install system packages', "inputs.apt_packages != '' && (needs.pick.outputs.api == 'true' || inputs.extra_gate_script != '')"),
+        ('Set up Python', "needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''"),
+        ('Install API dependencies', "needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''"),
+        ('Set up Node', "inputs.has_web && !inputs.parallel_web_gate && (needs.pick.outputs.web == 'true' || inputs.extra_gate_script != '')"),
+        ('Install web dependencies', "inputs.has_web && !inputs.parallel_web_gate && (needs.pick.outputs.web == 'true' || inputs.extra_gate_script != '')"),
+    ],
+    'gate_web': [
+        ('Reclaim the workspace from a root-owned build', None),
+        ('actions/checkout@11d5960a326750d5838078e36cf38b85af677262', None),
+        ('Set up Node', None),
+        ('Install web dependencies', None),
+    ],
+}
+# The exact run: of each test step after ready.
+RUN = {
+    'gate': {
+        'Backend tests (pytest)': 'python -m pytest ${{ inputs.pytest_args }}',
+        'Typecheck': '${{ inputs.typecheck_command }}',
+        'Frontend tests (vitest)': '${{ inputs.vitest_command }}',
+        'Repo-specific gates': '${{ inputs.extra_gate_script }}',
+    },
+    'gate_web': {
+        'Typecheck': '${{ inputs.typecheck_command }}',
+        'Frontend tests (vitest)': '${{ inputs.vitest_command }}',
+    },
+}
+# A sha256 of every step, minus name, over every key.
+STEP = {
+    'gate': {
+        'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
+        'actions/checkout@11d5960a326750d5838078e36cf38b85af677262': 'e711a29052f87cdfd920b564c94e3db340113a4706ca3ea64fddbc2073dad1ec',
+        'Secret scan (gitleaks)': '9b4fbc661e6ec471a4a0988b347816a5b873753732f38c144b63733d9b2ae6f9',
+        'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
+        'Set up Python': '731ca0dcb193aea9f4f6a5c232f08b7d663f7613acadb4112f150a34e4068505',
+        'Install API dependencies': '2116edbdee5f108012b0d630a19f4afeecf71f30babb971cce2d032d503249fb',
+        'Set up Node': '2b7fc11b4f548d8ab9852d5d79fc60fcf2c23ad206d184069950f5a73ebbf93d',
+        'Install web dependencies': 'bbc196c205cdc6529d0ad886b8a99dc3bfdec01680ddf38518b6deb41fbcbb36',
+        'Gate setup done': 'b84fa35ed2077252138ac1fa5760df7dab8c45f27da847bd691f61edf7e00b9a',
+        'Backend tests (pytest)': '90922aa11c7e15cf16a9ea08f7fbe28b270329e9d0e47b0f9858e0e4e32abf91',
+        'Typecheck': 'ffc63ffdf4a20bcb7984efcb4a0e1560112ac0a4467ef232ba80154b66e51752',
+        'Frontend tests (vitest)': '76f76cc67aeaf861cf462f85982a1740bbcb922e13c05ef8a2f5ff4f231d2a2c',
+        'Repo-specific gates': 'b5841670b89b3924a40b846a7f748120998cf3c8ce845caea22e50ed997088b5',
+    },
+    'gate_web': {
+        'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
+        'actions/checkout@11d5960a326750d5838078e36cf38b85af677262': 'e711a29052f87cdfd920b564c94e3db340113a4706ca3ea64fddbc2073dad1ec',
+        'Set up Node': 'd3879e2ee6bbdbbbda699f8a083d705907a3db72aa9c9934f05bbd92c05ee423',
+        'Install web dependencies': '11ffc42192bd0d0d879954267d4b0a4584ee9d64720ca9dbfb7e57fcf9befa0c',
+        'Gate setup done': 'b84fa35ed2077252138ac1fa5760df7dab8c45f27da847bd691f61edf7e00b9a',
+        'Typecheck': 'ea3a2ffd57328e49b5a926dda41fe623081bab55e4872150e9a4ed656b8f6cc0',
+        'Frontend tests (vitest)': '2bbc3ddc88c6760de2f2af0789ec3e221ddceb15b7a759bbd1f8c684cd86745f',
+    },
+}
+
+for j in ("gate", "gate_web"):
+    job = jobs[j]
+    steps = job["steps"]
+    # 6. The job's own if:, readable, and every other job setting by hash.
+    check(f"{j}: the job if:", norm(job.get("if", "")) == norm(JOB_IF[j]),
+          f"want {JOB_IF[j]!r}, got {job.get('if')!r}")
+    check2(digest({k: v for k, v in job.items() if k not in ("steps", "name")}) == JOB[j],
+           f"{j}: job settings match their hash",
+           f"{j}: job settings changed",
+           "a job-level env:, defaults: or other key reaches every step; update JOB in this test if the change is meant")
+    # 7. The steps before ready, in order, each with its exact if:.
+    r = next((i for i, s in enumerate(steps) if s.get("id") == "ready"), None)
+    before = steps[:r] if r is not None else steps
+    check(f"{j}: the steps before ready are as listed",
+          [label(s) for s in before] == [n for n, _ in BEFORE[j]],
+          f"want {[n for n, _ in BEFORE[j]]!r}, got {[label(s) for s in before]!r}")
+    for s in before:
+        want = dict(BEFORE[j]).get(label(s), "<unknown>")
+        got = s.get("if")
+        check(f"{j}: {label(s)} has the exact if:",
+              (got is None and want is None) or (got is not None and want not in (None, "<unknown>") and norm(got) == norm(want)),
+              f"want {want!r}, got {got!r}")
+    # 8. Each test step's run:, readable.
+    for s in (steps[r + 1:] if r is not None else []):
+        if label(s) in RUN[j]:
+            check(f"{j}: {label(s)} has the exact run:", s.get("run") == RUN[j][label(s)],
+                  f"want {RUN[j][label(s)]!r}, got {s.get('run')!r}")
+    # 9. Every step, whole, by hash.
+    for s in steps:
+        n = label(s)
+        check2(digest({k: v for k, v in s.items() if k != "name"}) == STEP[j].get(n),
+               f"{j}: {n} matches its hash",
+               f"{j}: {n} changed",
+               "update its hash in STEP in this test if the change is meant")
 PY
 
 python3 "$T/check.py" "$WF" > "$T/out" 2>&1
