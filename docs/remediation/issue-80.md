@@ -2,6 +2,29 @@
 
 Raised by: beesec-factory-2 for pkcrisp, from beesec-audit-1's review 6135752656 on #79, at orchestrator-development's request. Investigated by: beesec-factory-2. Severity: Medium.
 
+## Amendment, 1 December 2026: the option is retired
+
+The operator chose to retire `trust_pr_gate` ("82 retire", recorded on #82). This replaces the Fix, Proving test, Proof on dev and Execution plan below, which are kept as the record of what was tried.
+
+The binding in the Fix was built and reviewed in #82, and it cannot hold. A workflow run's `pull_requests` lists only open pull requests, so once a PR lands the list on its runs is empty. Read on BeeSec-UK/nectar on 1 December: runs 46520892681 and 46703664527, of landed PRs #457 and #458, list none, and run 46519351760, of open PR #455, lists `455:main`. While a PR is open, the list gives the PR's current base, not the base whose workflow the run used, so a retargeted PR defeats it. Nothing else in the runs or jobs API ties a `pull_request` run to its base after the PR lands, and a job named for the gate can be made by a plain job in another base's `pipeline.yml`. No binding could be proven, so the option goes.
+
+- **The input is kept and ignored.** Callers pass `trust_pr_gate: true`, and removing a `workflow_call` input fails their runs. It stays a boolean defaulting to false, described as retired. The `scope` step makes no trust lookup, so every push to `main` runs the gate. With the input on, it logs that the option is retired.
+- **The gate keeps its tree in its name (#48).** The names are what callers' required checks and history show, and changing them is not needed to retire the trust.
+- **No caller change is needed.** The eight `actions: read` packages are dropped. Callers may remove `trust_pr_gate: true`, and the `pull-requests: read` and `checks: read` it needed, in their own time.
+- **Still open.** A job in any workflow on a PR can make a passing check run with the gate's name. Where a branch-protection rule or ruleset requires a check by name alone, such a check run satisfies it. This is recorded on #80 and is outside this fix.
+
+### Execution plan, as amended
+
+| ID | Outcome | Depends on | Owner | Model | h | Forecast tokens | Gate on dev |
+|---|---|---|---|---|---|---|---|
+| GH-fix-80.1 | `tests/trust-retired.test.sh` committed, and red: with the input on, a push whose landed PR passed a gate named for its tree must run the gate and make no trust lookup. The scope cases of `tests/trust.test.sh` go, its tree cases stay | this amendment | beesec-factory-2 | Opus | 0.5 | 1 M | `pr-tests` red at the test commit on the retired-trust cases only |
+| GH-fix-80.2 | The trust block removed from `scope`, the input described as retired, `README.md` and `docs/ci.md` updated, `PICK_STEP`'s `scope` hash updated | .1 | beesec-factory-2 | Opus | 0.5 | 1 M | `pr-tests` green at the PR head |
+| GH-fix-80.3 | Security pass | .2 | beesec-audit-1 | Opus | 0.25 | 0.5 M | A COMMENT review with verdict approve at the PR head |
+| GH-fix-80.4 | The operator's own approval, because every caller takes `beesec-app.yml@main` | .3 | pkcrisp, the operator | – | 0.25 | – | The operator approves at the current head |
+| GH-fix-80.5 | Dev proof | .4 | beesec-factory-2 | Opus | 0.25 | 0.5 M | A caller with `trust_pr_gate: true` lands a PR, and its push run's `pick` logs the retirement and its gate job runs. Not prod |
+
+#82 is closed unmerged in favour of this. #80 is closed by hand after GH-fix-80.5.
+
 ## Root cause
 
 This is the R3 comment on #80. With `trust_pr_gate: true`, `pick`'s `scope` step skips the gate on a push to `main` when the merged PR's head shares the pushed tree and has a passing check run named for that tree. `passed()` at `beesec-app.yml:628` matches only `.name` and `.conclusion`.

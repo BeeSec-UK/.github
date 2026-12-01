@@ -117,12 +117,11 @@ moment anything is unreadable:
   The secret scan still runs on every push, in `pick` when the gate is
   skipped. An empty diff, an error body or a diff over the API's 300-file
   cap all mean everything. Needs only `contents: read`.
-- **`trust_pr_gate: true`.** A push to main that is the squash merge of a
-  PR is not re-tested when the pushed commit's *tree* is the tree the PR's
-  head already passed both gate jobs on: same bytes, same answer. A PR
-  merged behind main has a different tree and is tested again, so rebasing
-  before merge is what earns the skip. Needs `pull-requests: read` and
-  `checks: read` in the caller's `permissions`.
+- **`trust_pr_gate`, retired.** It skipped re-testing a squash merge whose
+  tree the PR's head had passed the gate on. Nothing the API returns after
+  a PR lands ties that PR's run to the base whose workflow it ran, so the
+  trust could be forged (#80). The input is kept and ignored, and every push
+  to main runs the gate.
 
 A caller that keeps its own deploy jobs (propolis, apiary) reads the same
 verdict from the reusable job's outputs: `if: needs.pipeline.outputs.deploy_api
