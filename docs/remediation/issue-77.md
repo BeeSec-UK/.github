@@ -67,4 +67,10 @@ There is no runtime effect. A legitimate change to `pick` or to a deploy job's g
 
 ## Execution plan
 
-Pending: written by the issue creator after peer review approves this plan.
+| ID | Outcome | Depends on | Owner | Model | h | Forecast tokens | Gate on dev |
+|---|---|---|---|---|---|---|---|
+| GH-fix-77.1 | `tests/pick-deploy.test.sh` committed with the control, the nine targeted probes and a `check.py` that pins nothing yet, and it is red | this plan merged | beesec-factory-2 | Opus | 0.75 | 1.5 M | `pr-tests` on the fix branch is red at the test commit: the control passes, and each of the nine probes is "not refused" |
+| GH-fix-77.2 | `PICK_OUTPUTS`, `PICK_JOB`, `PICK_STEP`, `PICK_INPUTS`, `PICK_REFS` and `DEPLOY` in `check.py`, so every probe is refused on its target | .1 | beesec-factory-2 | Opus | 1 | 2 M | `pr-tests` is green at the fix PR's head, and the self-test shows each probe refused on its named target |
+| GH-fix-77.3 | Security pass on the fix PR, because the test guards whether a red gate can deploy | .2 | beesec-audit-1 | Opus | 0.5 | 1 M | A COMMENT review with verdict approve at the fix PR's head |
+
+GH-fix-77.1 and .2 go in one fix PR, based on `main`, with the test commit first. It says `Refs #77` and names no closing keyword. `beesec-app.yml` is not touched, so no caller is affected. #77 is closed by hand once the fix PR is in `main` and `pr-tests` on `main` is green, because this repository has no prod.
