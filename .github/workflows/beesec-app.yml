@@ -213,6 +213,15 @@ on:
         type: boolean
         default: false
 
+      gate_timeout_minutes:
+        description: >-
+          The cap on the gate and gate_web jobs, in minutes. It stays a cap,
+          because a hung job once ran 360 minutes, but a cold self-hosted
+          slot spends most of 15 on setup, so the default is 30
+          (orchestrator#190).
+        type: number
+        default: 30
+
       runner:
         description: JSON array of runner labels. The default is the beesec-dev runners, the only ones the org runs since the GitHub spending limit stays at zero (operator, 21 Oct 2026). They carry no self-hosted label, so '["self-hosted","beesec-dev"]' matches nothing.
         type: string
@@ -799,8 +808,10 @@ jobs:
     # turns a hang into a 15-minute loss instead of a six-hour one.
     #
     # A cap is not a diagnosis. If runs start hitting it, something is wrong
-    # and the timeout is only stopping it being expensive.
-    timeout-minutes: 15
+    # and the timeout is only stopping it being expensive. A caller input
+    # since orchestrator#190, default 30, after cold slots spent most of a
+    # fixed 15 on setup and cancelled whole PRs' suites.
+    timeout-minutes: ${{ inputs.gate_timeout_minutes }}
     steps:
       # A self-hosted runner keeps its workspace between runs, and the SWA
       # deploy is a Docker action that runs as root and does its own
@@ -1093,7 +1104,7 @@ jobs:
     needs: pick
     if: inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.gate_timeout_minutes }}
     steps:
       - name: Reclaim the workspace from a root-owned build
         run: |
