@@ -62,5 +62,98 @@ check 08b-edited.json                  fail "8b. a person's edit of a Dependabot
 check 08c-reopened.json                fail "8c. a person's reopen of a Dependabot PR fails"
 check 09-wrong-id.json                 fail "9. a dependabot[bot] with another id fails"
 
+# The phrase "Claude test prompt" in any markup takes the skip away, not
+# only a column-0 '##' heading (#59, docs/remediation/issue-59.md). Each is
+# fixture 1's body with a prod-host prompt under one more form.
+check 10a-indented.json                fail "10a. an indented heading"
+check 10b-level3.json                  fail "10b. a level-3 heading"
+check 10c-html-heading.json            fail "10c. an <h2> heading"
+check 10d-in-comment.json              fail "10d. a heading inside an HTML comment"
+check 10e-setext.json                  fail "10e. a setext heading"
+check 10f-bold.json                    fail "10f. bold text"
+check 10g-bold-in-word.json            fail "10g. bold inside a word"
+check 10h-comment-between.json         fail "10h. a comment between words"
+check 10i-nbsp.json                    fail "10i. &nbsp; between words"
+check 10j-zero-width.json              fail "10j. a zero-width space inside a word"
+check 10k-inline-link.json             fail "10k. an inline link around a word"
+check 10l-reference-link.json          fail "10l. a reference link around a word"
+check 10m-entities.json                fail "10m. entities that decode to a tag-shaped phrase"
+check 10n-full-width.json              fail "10n. full-width letters"
+check 10o-cgj.json                     fail "10o. a combining grapheme joiner inside a word"
+# A stray '<' in release notes is text, not a tag, so it must not swallow the
+# phrase up to the next '>' (#62 review and security pass F1).
+check 10p-stray-lt-in-item.json        fail "10p. a stray '<' before a split phrase in a list item"
+check 10q-stray-lt-entity.json         fail "10q. a stray '<' and '->' around an entity-split heading"
+check 10r-stray-lt-comment.json        fail "10r. a stray '<' and '->' around a comment-split heading"
+# Punctuation between the words still reads as the phrase (#62 security pass, I1).
+check 10s-hyphens.json                 fail "10s. 'Claude-test-prompt'"
+check 10t-dots.json                    fail "10t. 'Claude.test.prompt'"
+# A tag split over two lines is still a tag to a renderer (#62 security re-read).
+check 10u-tag-split-by-newline.json    fail "10u. a <span> split by a newline inside a word"
+check 10v-br-split-by-newline.json     fail "10v. a <br> split by a newline between words"
+check 10w-tag-attr-newline.json        fail "10w. a <b> whose attribute is on the next line"
+# '<!-->' and '<!--->' are whole empty comments to GitHub, so the text after
+# them shows and must not be read as inside a comment (#62 review, F2).
+check 10x-empty-comment.json           fail "10x. a heading after '<!-->'"
+check 10y-empty-comment-dash.json      fail "10y. a heading after '<!--->'"
+
+# A hostile body at GitHub's 65,536-character limit, all unmatched '[', '<a',
+# '<!--', '<' or '&', must finish in seconds, not run into the job's 2-minute
+# timeout (#62 security pass). Each is fixture 1 with the body replaced, so
+# the skip still applies and the run passes.
+for junk in '[' '<a' '<!--' '<' '&'; do
+  python3 -I - "$FX/01-dependabot.json" "$T/big.json" "$junk" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); j = sys.argv[3]
+d["pull_request"]["body"] = (j * (65536 // len(j)))[:65536]
+json.dump(d, open(sys.argv[2], "w"))
+PY
+  start=$(date +%s)
+  if GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/big.json" timeout 10 python3 "$T/check.py" >/dev/null 2>&1; then
+    pass "a 65,536-character body of '$junk' is read in $(( $(date +%s) - start )) s"
+  else
+    fail "a 65,536-character body of '$junk' is read in under 10 s" "exit $? after $(( $(date +%s) - start )) s"
+  fi
+done
+# The sender is tested in full, as the author is.
+check 11-sender-wrong-id.json          fail "11. a dependabot[bot] sender with another id fails"
+check 12-sender-user-type.json         fail "12. a User-type dependabot[bot] sender fails"
+
+# The prompt checks read the fence as the reviewer does, comments and all,
+# so a host or a credential inside '<!-- -->' is still refused (#62 review, F5).
+check 13a-host-in-comment.json         fail "13a. a prod host inside a comment in the prompt" "names a host that is not dev"
+check 13b-host-after-empty-comment.json fail "13b. a prod host after '<!-->' in the prompt" "names a host that is not dev"
+check 13c-secret-in-comment.json       fail "13c. a password inside a comment in the prompt" "credential-shaped"
+# The raw prompt is read from its first heading to the end, so a '## ' line,
+# a decoy section or a fence line inside a comment cannot cut it short
+# (#62 review, F7).
+check 14a-host-heading-in-comment.json   fail "14a. a prod host after a '## ' line in a comment in the fence" "names a host that is not dev"
+check 14b-host-decoy-section.json        fail "14b. a prod host after a decoy prompt section in a comment" "names a host that is not dev"
+check 14c-host-fence-in-comment.json     fail "14c. a prod host after a fence line in a comment" "names a host that is not dev"
+check 14a-secret-heading-in-comment.json fail "14a. a password after a '## ' line in a comment in the fence" "credential-shaped"
+check 14b-secret-decoy-section.json      fail "14b. a password after a decoy prompt section in a comment" "credential-shaped"
+check 14c-secret-fence-in-comment.json   fail "14c. a password after a fence line in a comment" "credential-shaped"
+# Every authority is read, not only what follows 'https://' (#62 review, F6).
+check 15a-userinfo.json                  fail "15a. a dev-looking userinfo before '@' and another host" "names a host that is not dev"
+check 15b-protocol-relative.json         fail "15b. a '//host' with no scheme" "names a host that is not dev"
+check 15c-backslashes.json               fail "15c. 'https:' and backslashes" "names a host that is not dev"
+# The raw read starts no later than the heading the stripped body finds, so a
+# heading split by a comment and a later plain mention cannot move it past
+# the fence (#62 review, F8).
+check 16a-host-split-heading.json        fail "16a. a prod host under a comment-split heading, with a later mention" "names a host that is not dev"
+check 16b-secret-split-heading.json      fail "16b. a password under a comment-split heading, with a later mention" "credential-shaped"
+# 'https:' with one slash or none still names a host (#62 review, F9).
+check 17a-scheme-one-slash.json          fail "17a. 'https:/' and a host" "names a host that is not dev"
+check 17b-scheme-no-slash.json           fail "17b. 'https:' and a host" "names a host that is not dev"
+# Browsers drop a tab or line break inside a URL, so one after 'https:' still
+# names the host that follows, and a scheme with nothing read after it is
+# refused (#62 review, F10).
+check 18a-scheme-tab.json                fail "18a. 'https:', a tab and a host" "names a host that is not dev"
+check 18b-slash-tab-slash.json           fail "18b. 'https:/', a tab, '/' and a host" "names a host that is not dev"
+check 18c-scheme-newline.json            fail "18c. 'https:', a line break and a host" "names a host that is not dev"
+# A password anywhere in the body is refused, whatever its heading does
+# (#62 review round four, honeycomb-11).
+check 19a-secret-indented-heading-decoy.json fail "19a. a password under an indented, comment-split heading with a clean section after" "credential-shaped"
+
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
 [ "$fails" -eq 0 ]
