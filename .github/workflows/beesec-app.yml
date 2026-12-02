@@ -503,7 +503,7 @@ jobs:
         # Pinned to a commit, as beesec-release pins it: this step holds the
         # org App key on whatever runner the caller chose. The token asks for
         # runner read only, so it stays there if the App gains permissions.
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.RUNNER_STATUS_APP_ID }}
           private-key: ${{ secrets.RUNNER_STATUS_APP_KEY }}
@@ -671,7 +671,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.scope.outputs.tests != 'true'
         with:
           # Empty unless ref is set, so a push still checks out its branch.
@@ -852,7 +852,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           ref: ${{ inputs.ref != '' && needs.pick.outputs.ref_sha || '' }}
@@ -1026,7 +1026,7 @@ jobs:
 
       - name: Set up Python
         if: needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python_version }}
           # The GitHub cache only pays on a GitHub-hosted runner, whose disk
@@ -1049,7 +1049,7 @@ jobs:
 
       - name: Set up Node
         if: inputs.has_web && !inputs.parallel_web_gate && (needs.pick.outputs.web == 'true' || inputs.extra_gate_script != '')
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
@@ -1119,14 +1119,14 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           ref: ${{ inputs.ref != '' && needs.pick.outputs.ref_sha || '' }}
           persist-credentials: ${{ inputs.ref == '' }}
 
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
@@ -1218,7 +1218,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -1255,7 +1255,7 @@ jobs:
       # skip_app_build, so callers need no edit.
       - name: Set up Node
         if: inputs.app_build_command != ''
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
 
@@ -1346,10 +1346,10 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python_version }}
           # No GitHub cache: this job deploys to prod, and a ref run's branch
@@ -1379,7 +1379,7 @@ jobs:
 
       - name: Azure login (OIDC, no password)
         if: inputs.api_deploy_mode == 'run-from-package' || inputs.api_deploy_mode == 'flex'
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ inputs.azure_client_id }}
           tenant-id: ${{ inputs.azure_tenant_id }}
