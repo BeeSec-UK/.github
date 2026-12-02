@@ -114,9 +114,10 @@ JOB_IF = {
     'gate': "needs.pick.outputs.tests == 'true'",
     'gate_web': "inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'",
 }
+# Re-pinned for orchestrator#190: timeout-minutes reads gate_timeout_minutes.
 JOB = {
-    'gate': '8d24b58228107a07fa19903da504f1d7dcd813ecd094e3ee4b7d6957bafae604',
-    'gate_web': '4a036f0fcd49407b670e113d314aedd96471356deb8063b3a0889059fb25323e',
+    'gate': '5d7e2385e8a197191eb92fb61f18d5c3cdc85e696a519f3f963b021c7fb20e42',
+    'gate_web': 'a9ac27459b963e9c3d674bb76b5ead4fe8e5c7a80760c7220439c51417691105',
 }
 # Every step before ready, in order, with its exact if:, or None for none.
 BEFORE = {
@@ -219,6 +220,7 @@ INPUTS = {
     'apt_packages': {'type': 'string', 'default': ''},
     'extra_gate_script': {'type': 'string', 'default': ''},
     'extra_pip': {'type': 'string', 'default': 'pytest'},
+    'gate_timeout_minutes': {'type': 'number', 'default': 30},
     'has_web': {'type': 'boolean', 'default': True},
     'node_version': {'type': 'string', 'default': '20'},
     'npm_install_command': {'type': 'string', 'default': 'npm ci'},
