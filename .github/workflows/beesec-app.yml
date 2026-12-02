@@ -218,7 +218,7 @@ on:
           The cap on the gate and gate_web jobs, in minutes. It stays a cap,
           because a hung job once ran 360 minutes, but a cold self-hosted
           slot spends most of 15 on setup, so the default is 30
-          (orchestrator#190).
+          (orchestrator#190). A value outside 5 to 60 runs as 30.
         type: number
         default: 30
 
@@ -811,7 +811,7 @@ jobs:
     # and the timeout is only stopping it being expensive. A caller input
     # since orchestrator#190, default 30, after cold slots spent most of a
     # fixed 15 on setup and cancelled whole PRs' suites.
-    timeout-minutes: ${{ inputs.gate_timeout_minutes }}
+    timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
       # A self-hosted runner keeps its workspace between runs, and the SWA
       # deploy is a Docker action that runs as root and does its own
@@ -1104,7 +1104,7 @@ jobs:
     needs: pick
     if: inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
-    timeout-minutes: ${{ inputs.gate_timeout_minutes }}
+    timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
       - name: Reclaim the workspace from a root-owned build
         run: |

@@ -116,8 +116,8 @@ JOB_IF = {
 }
 # Re-pinned for orchestrator#190: timeout-minutes reads gate_timeout_minutes.
 JOB = {
-    'gate': '898171727fa61dc898accb68215cdeff65d0974e45b634eae8e80bf1284cf540',
-    'gate_web': 'ed72b8e06eff5859e0b5142de23afd06b8912923af2701b1db9066b615076f4a',
+    'gate': '5d7e2385e8a197191eb92fb61f18d5c3cdc85e696a519f3f963b021c7fb20e42',
+    'gate_web': 'a9ac27459b963e9c3d674bb76b5ead4fe8e5c7a80760c7220439c51417691105',
 }
 # Every step before ready, in order, with its exact if:, or None for none.
 BEFORE = {
