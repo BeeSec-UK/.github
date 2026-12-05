@@ -167,7 +167,7 @@ STEP = {
         'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
         'actions/checkout@11d5960a326750d5838078e36cf38b85af677262': 'e711a29052f87cdfd920b564c94e3db340113a4706ca3ea64fddbc2073dad1ec',
         'Secret scan (gitleaks)': '9b4fbc661e6ec471a4a0988b347816a5b873753732f38c144b63733d9b2ae6f9',
-        "Secret scan of the PR's commits (gitleaks)": 'f9c20e9d9f34e55ed68e1cc5b91bf19f6198064007cb013d26264396a93e21e5',
+        "Secret scan of the PR's commits (gitleaks)": 'cd1440832e914b315706e1aca339c73a5f132abf89a069671a46fce86903d1ba',
         'Client-data scrub': '0d8ec91351ae7dc4fd41e58877847448de40decb36c79d7e59920b62d184dc6e',
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
         'Set up Python': '731ca0dcb193aea9f4f6a5c232f08b7d663f7613acadb4112f150a34e4068505',

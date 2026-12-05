@@ -828,10 +828,18 @@ jobs:
         run: |
           set -euo pipefail
           VER=8.28.0
+          GL_BIN_SHA256=5fd1b3b0073269484d40078662e921d07427340ab9e6ed526ccd215a565b3298
           # The dir scan just before this step fetched the binary into the tool
-          # cache and the estate config to $RUNNER_TEMP/gitleaks.toml. Both are reused.
-          GL="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/gitleaks/${VER}/gitleaks"
-          "$GL" version >/dev/null 2>&1 || { echo "::error::gitleaks ${VER} is not in the tool cache, so the history scan cannot run"; exit 1; }
+          # cache and the estate config to $RUNNER_TEMP/gitleaks.toml. The config
+          # is reused. The binary is copied and hash-checked as #50 requires,
+          # so code an earlier job left in the cache cannot run here.
+          GL_DIR="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/gitleaks/${VER}"
+          GL=$(mktemp -d -p "$RUNNER_TEMP")/gitleaks
+          [ -f "$GL_DIR/gitleaks" ] || { echo "::error::gitleaks ${VER} is not in the tool cache, so the history scan cannot run"; exit 1; }
+          cp "$GL_DIR/gitleaks" "$GL"
+          echo "$GL_BIN_SHA256  $GL" | sha256sum -c --status 2>/dev/null \
+            || { echo "::error::the cached gitleaks binary does not match GL_BIN_SHA256"; exit 1; }
+          chmod +x "$GL"
           [ -s "$RUNNER_TEMP/gitleaks.toml" ] || { echo "::error::no gitleaks config at $RUNNER_TEMP/gitleaks.toml, so the history scan cannot run"; exit 1; }
           for v in "$BASE" "$PR_HEAD"; do
             case "$v" in *[!0-9a-f]*|"") echo "::error::no usable PR base or head in the event"; exit 1 ;; esac
@@ -1278,10 +1286,18 @@ jobs:
         run: |
           set -euo pipefail
           VER=8.28.0
+          GL_BIN_SHA256=5fd1b3b0073269484d40078662e921d07427340ab9e6ed526ccd215a565b3298
           # The dir scan just before this step fetched the binary into the tool
-          # cache and the estate config to $RUNNER_TEMP/gitleaks.toml. Both are reused.
-          GL="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/gitleaks/${VER}/gitleaks"
-          "$GL" version >/dev/null 2>&1 || { echo "::error::gitleaks ${VER} is not in the tool cache, so the history scan cannot run"; exit 1; }
+          # cache and the estate config to $RUNNER_TEMP/gitleaks.toml. The config
+          # is reused. The binary is copied and hash-checked as #50 requires,
+          # so code an earlier job left in the cache cannot run here.
+          GL_DIR="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/gitleaks/${VER}"
+          GL=$(mktemp -d -p "$RUNNER_TEMP")/gitleaks
+          [ -f "$GL_DIR/gitleaks" ] || { echo "::error::gitleaks ${VER} is not in the tool cache, so the history scan cannot run"; exit 1; }
+          cp "$GL_DIR/gitleaks" "$GL"
+          echo "$GL_BIN_SHA256  $GL" | sha256sum -c --status 2>/dev/null \
+            || { echo "::error::the cached gitleaks binary does not match GL_BIN_SHA256"; exit 1; }
+          chmod +x "$GL"
           [ -s "$RUNNER_TEMP/gitleaks.toml" ] || { echo "::error::no gitleaks config at $RUNNER_TEMP/gitleaks.toml, so the history scan cannot run"; exit 1; }
           for v in "$BASE" "$PR_HEAD"; do
             case "$v" in *[!0-9a-f]*|"") echo "::error::no usable PR base or head in the event"; exit 1 ;; esac

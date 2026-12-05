@@ -114,8 +114,15 @@ mkrepo private; mkdir -p "$R/_private"; printf 'x\n' > "$R/_private/notes.md"; c
 run "a PR adding _private/ fails" 1 pull_request "$BASE" "$P"
 says "it names the private path" "_private/notes.md"
 
-for f in docs/findings-brain.json certs/client.pem deploy.key .ssh/id_rsa ops/secrets.md; do
+for f in docs/findings-brain.json certs/client.pem deploy.key .ssh/id_rsa ops/secrets.md .env api/.env.local; do
   mkrepo shape; mkdir -p "$R/$(dirname "$f")"; printf 'x\n' > "$R/$f"; commit
+  run "a PR adding $f fails" 1 pull_request "$BASE" "$P"
+done
+# .env.example and .env.sample are also refused, by design: an .env file
+# with any extension is private-shaped, because the extension often names an
+# environment and the file holds real values for it.
+for f in .env.example .env.sample .env.production; do
+  mkrepo envext; printf 'x\n' > "$R/$f"; commit
   run "a PR adding $f fails" 1 pull_request "$BASE" "$P"
 done
 

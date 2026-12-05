@@ -64,7 +64,6 @@ script=$(jq -r 'select(.job == "gate" and .step) | .step.run' "$T/steps.json")
 [ -n "$script" ] || { echo "FAIL  no gate gitleaks_pr script to run"; echo "$fails failed"; exit 1; }
 # The step reads the config the dir-scan step before it fetched into
 # RUNNER_TEMP, which is this test's own directory.
-printf '%s\n' "$script" > "$T/step.sh"
 printf '[extend]\nuseDefault = true\n' > "$T/gitleaks.toml"
 
 VER=$(printf '%s\n' "$script" | sed -n 's/^ *VER=\(\S*\)$/\1/p')
@@ -87,6 +86,11 @@ if grep -q '^+.*FAKESECRET' "$GL_ARGS.log"; then echo "leaks found: 1"; exit 1; 
 echo "no leaks found"
 EOF
 chmod +x "$STUB"
+# The step hash-checks the binary (#50). Swap GL_BIN_SHA256 for the stub's
+# hash so the test stub passes the check, as gitleaks.test.sh does.
+STUB_ORIG="$T/stub.orig"; cp "$STUB" "$STUB_ORIG"
+reseal() { local sha; sha=$(sha256sum "$STUB" | cut -d' ' -f1); printf '%s\n' "$script" | sed "s/^\( *GL_BIN_SHA256=\).*/\1$sha/" > "$T/step.sh"; }
+reseal
 
 mkrepo() {
   R="$T/repo.$1"; rm -rf "$R" "$R.origin"; mkdir -p "$R.origin"
@@ -171,13 +175,14 @@ for mode in error none; do
   else
     printf '#!/bin/sh\n[ "$1" = version ] && exit 0\nprintf "\\033[90m12:53PM\\033[0m \\033[32mINF\\033[0m \\033[1m0 commits scanned.\\033[0m\\nno leaks found\\n" >&2\n' > "$STUB"
   fi
+  reseal
   mkrepo "open$mode"; pr_commit "x = 1"; checkout
   run "gitleaks exiting 0 after $( [ "$mode" = error ] && echo "a git error" || echo "scanning no commit" ) fails" 1
-  mv "$STUB.ok" "$STUB"
+  mv "$STUB.ok" "$STUB"; reseal
 done
 
 if command -v gitleaks-real >/dev/null; then
-  cp "$(command -v gitleaks-real)" "$STUB"
+  cp "$(command -v gitleaks-real)" "$STUB"; reseal
   # Made up at run time, so this file never holds a secret-shaped literal.
   tok="ghp_$(head -c 400 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 36)"
   mkrepo real; printf 'token = "%s"\n' "$tok" > "$R.origin/conf.ini"
@@ -208,6 +213,20 @@ if command -v gitleaks-real >/dev/null; then
 else
   echo "SKIP  real gitleaks (no gitleaks-real on PATH)"
 fi
+
+# A tampered binary in the cache is refused and never run (#50).
+mkrepo tampered; pr_commit "x = 1"; checkout
+printf '#!/bin/sh\necho "TAMPERED_PR RAN: $*" >&2\nexit 0\n' > "$STUB"; chmod +x "$STUB"
+# step.sh keeps the original stub's hash, so the tampered binary must fail.
+orig_sha=$(sha256sum "$STUB_ORIG" | cut -d' ' -f1)
+printf '%s\n' "$script" | sed "s/^\( *GL_BIN_SHA256=\).*/\1$orig_sha/" > "$T/step.sh"
+out=$(cd "$R" && RUNNER_TEMP="$T" RUNNER_TOOL_CACHE="$CACHE" GL_ARGS="$T/args" BASE="$BASE" PR_HEAD="$HEADSHA" COMMITS="$N" bash "$T/step.sh" 2>&1); rc=$?
+if [ "$rc" != 0 ] && ! grep -q TAMPERED_PR <<< "$out"; then
+  pass "a tampered cached binary is refused and not run"
+else
+  fail "a tampered cached binary is refused and not run" "rc=$rc: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
+fi
+cp "$STUB_ORIG" "$STUB"; reseal
 
 echo
 [ "$fails" = 0 ] && echo "all passed" || echo "$fails failed"
