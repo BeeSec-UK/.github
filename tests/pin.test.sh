@@ -183,7 +183,11 @@ check("5 .gitleaks.toml holds no ${{ expression", "${{" not in want, "it does")
 app = yaml.safe_load(open(os.path.join(wfdir, "beesec-app.yml")))
 found = 0
 for j, st in steps_of(app):
-    if "gitleaks" not in str(st.get("name", "")).lower():
+    name = str(st.get("name", "")).lower()
+    if "gitleaks" not in name:
+        continue
+    # The PR-commit scan steps do not carry the config heredoc.
+    if "pr" in name or "commits" in name:
         continue
     found += 1
     run = str(st.get("run", ""))

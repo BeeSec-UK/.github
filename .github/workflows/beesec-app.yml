@@ -905,7 +905,7 @@ jobs:
           # claude-project-setup bin/beesec. That repository is private, so CI cannot
           # read it: tests/scrub.test.sh compares the two on a machine that has the
           # CLI and skips the comparison in CI, so a drift is caught by hand.
-          PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md'
+          PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md|(^|/)\.env(\..+)?$'
           list=$(mktemp -p "$RUNNER_TEMP"); raw=$(mktemp -p "$RUNNER_TEMP"); out=$(mktemp -p "$RUNNER_TEMP"); trap 'rm -f "$list" "$raw" "$out"' EXIT
           # One fixed string per line. CR and surrounding blanks are stripped, and a
           # blank line is dropped, because an empty fixed string matches every line.
@@ -1355,7 +1355,7 @@ jobs:
           # claude-project-setup bin/beesec. That repository is private, so CI cannot
           # read it: tests/scrub.test.sh compares the two on a machine that has the
           # CLI and skips the comparison in CI, so a drift is caught by hand.
-          PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md'
+          PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md|(^|/)\.env(\..+)?$'
           list=$(mktemp -p "$RUNNER_TEMP"); raw=$(mktemp -p "$RUNNER_TEMP"); out=$(mktemp -p "$RUNNER_TEMP"); trap 'rm -f "$list" "$raw" "$out"' EXIT
           # One fixed string per line. CR and surrounding blanks are stripped, and a
           # blank line is dropped, because an empty fixed string matches every line.
