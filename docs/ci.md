@@ -33,9 +33,15 @@ duplicate runs on rapid pushes, and PR preview deploys nobody used.
 Shell/tool repos (forager, claude-project-setup, pawdit …) keep their own
 workflows but follow the same rules — rule 1 is usually the whole saving.
 
-## Runners, and why a run takes fourteen minutes
+## Runners, and why a run took fourteen minutes
 
-Since the runner default moved to `self-hosted`, every app's CI queues on
+The runner pools today are `beesec-dev` on the GTX, `beesec-prod` on
+drone2 for `beesec-release` only, and `beesec-preflight` on the Pi, listed
+in the [README](../README.md#runners). The pipeline's default is
+`["beesec-dev"]`, and the Mele and the `self-hosted` labels below are no
+longer what any caller asks for. This section is kept for the measurements.
+
+In September 2026, when the runner default moved to `self-hosted`, every app's CI queued on
 the one org runner, the Mele. Measured on honeycomb on 2026-09-09: pytest
 307s, vitest 375s, tsc 63s, the whole test job 14 minutes, against 35s,
 90s and 10s for the same steps on a developer laptop. One runner also
@@ -111,12 +117,11 @@ moment anything is unreadable:
   The secret scan still runs on every push, in `pick` when the gate is
   skipped. An empty diff, an error body or a diff over the API's 300-file
   cap all mean everything. Needs only `contents: read`.
-- **`trust_pr_gate: true`.** A push to main that is the squash merge of a
-  PR is not re-tested when the pushed commit's *tree* is the tree the PR's
-  head already passed both gate jobs on: same bytes, same answer. A PR
-  merged behind main has a different tree and is tested again, so rebasing
-  before merge is what earns the skip. Needs `pull-requests: read` and
-  `checks: read` in the caller's `permissions`.
+- **`trust_pr_gate`, retired.** It skipped re-testing a squash merge whose
+  tree the PR's head had passed the gate on. Nothing the API returns after
+  a PR lands ties that PR's run to the base whose workflow it ran, so the
+  trust could be forged (#80). The input is kept and ignored, and every push
+  to main runs the gate.
 
 A caller that keeps its own deploy jobs (propolis, apiary) reads the same
 verdict from the reusable job's outputs: `if: needs.pipeline.outputs.deploy_api

@@ -1,0 +1,11 @@
+# Proposes each bump of the actions pinned by commit in .github/workflows/
+# as a pull request here (#53).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
