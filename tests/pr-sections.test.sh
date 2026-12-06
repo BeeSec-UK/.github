@@ -155,5 +155,32 @@ check 18c-scheme-newline.json            fail "18c. 'https:', a line break and a
 # (#62 review round four, honeycomb-11).
 check 19a-secret-indented-heading-decoy.json fail "19a. a password under an indented, comment-split heading with a clean section after" "credential-shaped"
 
+# A bare run of slashes is read whole, as browsers read it, so a third slash
+# or a tab or line break among them cannot hide the host (#62 review, F11).
+check 20a-triple-slash.json              fail "20a. '///' and a host" "names a host that is not dev"
+check 20b-slashes-tab.json               fail "20b. '//', a tab and a host" "names a host that is not dev"
+check 20c-slashes-newline.json           fail "20c. '//', a line break and a host" "names a host that is not dev"
+check 20d-slash-tab-slash-tab-slash.json fail "20d. '/', a tab, '/', a tab, '/' and a host" "names a host that is not dev"
+# Browsers drop a tab or line break inside the scheme too (#62 review, F12).
+check 21a-tab-in-scheme.json             fail "21a. 'ht', a tab, 'tps:' and a host" "names a host that is not dev"
+check 21b-newline-in-scheme.json         fail "21b. 'https', a line break, ':' and a host" "names a host that is not dev"
+# The host read starts at the first line that says the phrase in any markup,
+# at any heading level or indent, not only at a column-0 '## ' heading
+# (#62 review, F8 host half, F13).
+check 22a-host-indented-heading-decoy.json fail "22a. a prod host under an indented, comment-split heading with a clean section after" "names a host that is not dev"
+check 22b-host-h3-heading-decoy.json     fail "22b. a prod host under a comment-split H3 heading with a clean section after" "names a host that is not dev"
+check 22c-host-setext-heading-decoy.json fail "22c. a prod host under a comment-split setext heading with a clean section after" "names a host that is not dev"
+# A placeholder holding a line break cannot start a workflow command of its
+# own in the log (#62 security pass, note).
+check 23a-placeholder-newline.json       fail "23a. a placeholder with a line break is refused" "template placeholder"
+out=$(GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$FX/23a-placeholder-newline.json" python3 "$T/check.py" 2>&1)
+if printf '%s\n' "$out" | grep -q '^::warning'; then
+  fail "23b. the placeholder's line break starts no workflow command" "$(printf '%s' "$out" | grep '^::warning' | head -1)"
+else
+  pass "23b. the placeholder's line break starts no workflow command"
+fi
+# A '//' with a space after it, such as a code comment, names no host.
+check 24a-line-comment-in-code.json      pass "24a. a '// comment' in code passes"
+
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
 [ "$fails" -eq 0 ]
