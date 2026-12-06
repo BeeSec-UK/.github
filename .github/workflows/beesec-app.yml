@@ -213,6 +213,15 @@ on:
         type: boolean
         default: false
 
+      gate_timeout_minutes:
+        description: >-
+          The cap on the gate and gate_web jobs, in minutes. It stays a cap,
+          because a hung job once ran 360 minutes, but a cold self-hosted
+          slot spends most of 15 on setup, so the default is 30
+          (orchestrator#190). A value outside 5 to 60 runs as 30.
+        type: number
+        default: 30
+
       runner:
         description: JSON array of runner labels. The default is the beesec-dev runners, the only ones the org runs since the GitHub spending limit stays at zero (operator, 21 Oct 2026). They carry no self-hosted label, so '["self-hosted","beesec-dev"]' matches nothing.
         type: string
@@ -234,15 +243,13 @@ on:
 
       trust_pr_gate:
         description: >-
-          On a push to main that is the squash merge of a pull request, skip
-          the tests when the pushed commit's TREE is a tree the gate already
-          passed on for the PR's head: the same files, byte for byte, so the
-          same tests would give the same answer. On a pull_request the gate
-          tests the merge ref, not the head, so its check run names the tree
-          it tested, and only that name is trusted (#48). A PR merged behind
-          main has a different tree and is tested again. Needs `pull-requests: read`
-          and `checks: read` in the caller's permissions; without them, or on
-          any API failure, the tests run as before. Opt-in per caller.
+          Retired (#80) and ignored: every push to main runs the gate. It
+          let a push skip the gate when the landed PR's head had passed it
+          on the same tree, but nothing the API returns after a PR lands
+          ties that PR's run to the base whose workflow it ran, so the trust
+          could be forged. Kept so that callers passing it do not fail. They
+          may remove it, and the pull-requests: read and checks: read it
+          needed.
         type: boolean
         default: false
 
@@ -297,10 +304,7 @@ on:
           have written. For the same reason the job calling this one grants
           contents: read only: a push run's gate keeps its checkout
           credentials, so a poisoned cache entry would get the GITHUB_TOKEN
-          with whatever that job grants. So a listed repo does not set
-          trust_pr_gate, which needs pull-requests: read and checks: read,
-          and which would also count a ref run's green check, attached to
-          main's head rather than the commit tested.
+          with whatever that job grants.
           A ref run saves no GitHub cache, because it runs in main's cache
           scope, but the branch's code can still read the runner's cache
           token and write main's cache itself. So a job that deploys must
@@ -469,9 +473,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       # The tree the gate will test, so the gate jobs can carry it in their
       # names. On a pull_request github.sha is refs/pull/<n>/merge, not the
-      # head, and the check run is recorded on the head. trust_pr_gate on a
-      # later push matches this tree, never the head's (#48). A failed lookup
-      # names no tree, and a push then re-tests rather than trusting.
+      # head, and the check run is recorded on the head (#48). A failed
+      # lookup names no tree. trust_pr_gate, which matched these names, is
+      # retired (#80), and the names are kept so no caller's checks change.
       - id: tree
         env:
           REF_SHA: ${{ steps.target.outputs.ref_sha }}
@@ -491,7 +495,7 @@ jobs:
             echo "the gate tests tree $tree, of $c"
             echo "tested_tree=$tree" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::could not read the tree the gate tests, so its check run names none and trust_pr_gate will not skip a push on it"
+            echo "::notice::could not read the tree the gate tests, so its check run names none"
           fi
       - id: status-token
         if: inputs.prefer_runner != '' && vars.RUNNER_STATUS_APP_ID != ''
@@ -543,7 +547,7 @@ jobs:
       # a cost and a run that does too little is a deploy nobody tested.
       #
       #   path_gates     which halves the change touched (see the input)
-      #   trust_pr_gate  whether main's tree is one a PR already passed on
+      #   trust_pr_gate  retired (#80): logged when on, never skips
       #
       # The outputs gate the jobs below: `tests` whether the gate runs at
       # all, `api`/`web` which halves inside it, `deploy_*` which deploys.
@@ -614,39 +618,10 @@ jobs:
           [ "$HAS_WEB" = "true" ] || web=false
 
           tests=true
-          if [ "$TRUST" = "true" ] && [ "$EVENT" = "push" ]; then
-            head=$(gh_api "repos/$REPO/commits/$SHA/pulls" 2>/dev/null | jq -r '[.[]|select(.merged_at!=null)][0].head.sha // empty' 2>/dev/null || echo "")
-            if [ -n "$head" ]; then
-              t1=$(gh_api "repos/$REPO/git/commits/$SHA" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
-              t2=$(gh_api "repos/$REPO/git/commits/$head" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
-              if [ -n "$t1" ] && [ "$t1" = "$t2" ]; then
-                runs=$(gh_api "repos/$REPO/commits/$head/check-runs?per_page=100" 2>/dev/null) || runs=""
-                # The gate tested the merge ref, so the head's tree says
-                # nothing about what ran. Trust only a passing gate named for
-                # this tree: the whole name, or a caller's job name and " / "
-                # in front of it (#48).
-                passed() {
-                  printf '%s' "$runs" | jq -r --arg n "$1 tree $t1" \
-                    'if [.check_runs[]? | select((.name == $n or (.name | endswith(" / " + $n))) and .conclusion == "success")] | length > 0 then "success" else "none" end' \
-                    2>/dev/null || echo ""
-                }
-                ok_py=$(passed "Tests (pytest + web gate)")
-                ok_web=success
-                if [ "$HAS_WEB" = "true" ] && [ "$PARALLEL_WEB" = "true" ]; then
-                  ok_web=$(passed "Tests (web gate)")
-                fi
-                if [ "$ok_py" = "success" ] && [ "$ok_web" = "success" ]; then
-                  tests=false
-                  reason="$reason; tree $t1 already passed the gate on PR head ${head:0:7}"
-                else
-                  reason="$reason; PR head ${head:0:7} shares the tree but its gate was '$ok_py'/'$ok_web', testing again"
-                fi
-              else
-                reason="$reason; PR head ${head:0:7} has a different tree, testing again"
-              fi
-            else
-              reason="$reason; no merged PR found for $SHA, testing"
-            fi
+          # trust_pr_gate is retired (#80): nothing binds a PR's gate run to
+          # the base whose workflow it ran, so every push runs the gate.
+          if [ "$TRUST" = "true" ]; then
+            reason="$reason; trust_pr_gate is retired (#80) and ignored, testing"
           fi
           api_gate=$api
           [ "$infra" = "true" ] && api_gate=true
@@ -820,7 +795,7 @@ jobs:
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
 
   gate:
-    # Named for the tree it tests, which trust_pr_gate matches (#48).
+    # Named for the tree it tests (#48).
     name: ${{ needs.pick.outputs.tested_tree != '' && format('Tests (pytest + web gate) tree {0}', needs.pick.outputs.tested_tree) || 'Tests (pytest + web gate)' }}
     needs: pick
     if: needs.pick.outputs.tests == 'true'
@@ -833,8 +808,10 @@ jobs:
     # turns a hang into a 15-minute loss instead of a six-hour one.
     #
     # A cap is not a diagnosis. If runs start hitting it, something is wrong
-    # and the timeout is only stopping it being expensive.
-    timeout-minutes: 15
+    # and the timeout is only stopping it being expensive. A caller input
+    # since orchestrator#190, default 30, after cold slots spent most of a
+    # fixed 15 on setup and cancelled whole PRs' suites.
+    timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
       # A self-hosted runner keeps its workspace between runs, and the SWA
       # deploy is a Docker action that runs as root and does its own
@@ -1127,7 +1104,7 @@ jobs:
     needs: pick
     if: inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
       - name: Reclaim the workspace from a root-owned build
         run: |

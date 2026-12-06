@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Tests for trust_pr_gate (#48). On a push to main the scope step may skip
-# the tests when a merged PR already passed the gate on the same tree. The
-# gate on a pull_request tests refs/pull/<n>/merge, not the head, so the
-# check run has to name the tree it tested, and the trust has to match that
-# tree, never the head's. The scope step and the tree step are lifted out of
-# pick and run against a stub curl.
+# Tests for the tree the gate tests (#48). The gate on a pull_request tests
+# refs/pull/<n>/merge, not the head, so pick records the tree it will check
+# out and the gate jobs are named for it. trust_pr_gate, which matched those
+# names, is retired (#80) and tests/trust-retired.test.sh covers that. The
+# names are kept so that no caller's check names change.
 #
 #   bash tests/trust.test.sh
 set -u
@@ -42,9 +41,8 @@ MERGE=cccccccccccccccccccccccccccccccccccccccc
 PY="Tests (pytest + web gate)"
 WEB="Tests (web gate)"
 
-# A stub curl on PATH. The pushed commit came from PR head $HEAD, both
-# commits have tree $T1, the merge commit $MERGE has tree $T2, and the head's
-# check runs are whatever $T/runs.json holds.
+# A stub curl on PATH. Both commits have tree $T1, and the merge commit
+# $MERGE has tree $T2.
 mkdir -p "$T/bin"
 cat > "$T/bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -62,68 +60,6 @@ case "$url" in
 esac
 EOF
 chmod +x "$T/bin/curl"
-
-# runs NAME:CONCLUSION ...: the head's check runs, in the order listed.
-runs() {
-  python3 -I -c 'import json, sys
-print(json.dumps({"check_runs": [{"name": a.rsplit(":", 1)[0], "conclusion": a.rsplit(":", 1)[1]} for a in sys.argv[1:]]}))' "$@" > "$T/runs.json"
-}
-
-# scope [VAR=value ...]: the scope step on a push to main with the trust on,
-# path gates off and no web half. Prints the tests output.
-scope() {
-  ( export PATH="$T/bin:$PATH" STUB_RUNS="$T/runs.json" PATH_GATES=false TRUST=true \
-      HAS_WEB=false SWA_PATHS= PARALLEL_WEB=false TOKEN=x REPO=BeeSec-UK/app EVENT=push \
-      SHA=$PUSHED BEFORE= PR_BASE= PR_HEAD= GITHUB_OUTPUT="$T/out"
-    for kv in "$@"; do export "${kv?}"; done
-    : > "$T/out"
-    bash "$T/scope.sh" > "$T/log" 2>&1
-    sed -n 's/^tests=//p' "$T/out" )
-}
-
-# expect NAME WANT [VAR=value ...]
-expect() {
-  local name=$1 want=$2; shift 2
-  local got
-  got=$(scope "$@")
-  if [ "$got" = "$want" ]; then pass "$name"; else fail "$name" "tests=$got, wanted $want. $(cat "$T/log")"; fi
-}
-
-# --- the trust matches the tree the gate tested -------------------------------
-
-runs "build / $PY tree $T2:success"
-expect "a passing gate that tested another tree does not skip the tests" true
-
-runs "build / $PY tree $T1:success"
-expect "a passing gate named for the pushed tree skips the tests" false
-grep -q "tree $T1 already passed the gate" "$T/log" \
-  && pass "the log names the tree that passed" || fail "the log names the tree that passed" "$(cat "$T/log")"
-
-runs "$PY tree $T1:success"
-expect "a gate check with no caller prefix also matches" false
-
-runs "build / $PY tree $T1:failure"
-expect "a failed gate on the pushed tree does not skip the tests" true
-
-runs "build / $PY:success"
-expect "a gate check that names no tree does not skip the tests" true
-
-runs "build / $PY tree $T2:failure" "build / $PY tree $T1:success"
-expect "a passing run for the pushed tree counts, wherever it is listed" false
-
-runs "build / X$PY tree $T1:success"
-expect "a name that only ends like the gate's does not match" true
-
-runs "build / $PY tree ${T1}0:success"
-expect "a longer tree does not match" true
-
-# --- the parallel web gate must match the same tree -------------------------------
-
-runs "build / $PY tree $T1:success" "build / $WEB tree $T2:success"
-expect "a web gate that tested another tree does not skip the tests" true HAS_WEB=true PARALLEL_WEB=true
-
-runs "build / $PY tree $T1:success" "build / $WEB tree $T1:success"
-expect "both gates named for the pushed tree skip the tests" false HAS_WEB=true PARALLEL_WEB=true
 
 # --- the tree step records the tree the gate will check out ----------------------
 
