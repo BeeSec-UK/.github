@@ -149,15 +149,30 @@ jobs:
           # The read starts no later than the prompt heading the stripped body
           # finds, mapped back to the raw body, so a heading split by a comment
           # cannot move it past the fence (#62 review, F8).
+          # It also starts no later than the first line, read with the next
+          # one, that says_prompt finds in the raw body or the stripped one,
+          # so a heading at any level or indent, with closing hashes, setext,
+          # or split by a comment or a tag, cannot move it past a fence
+          # either (#62 review, F8 host half, F13).
+          def first_line(t):
+              ls, pos = t.splitlines(keepends=True), 0
+              for i, l in enumerate(ls):
+                  if says_prompt(l + (ls[i + 1] if i + 1 < len(ls) else "")):
+                      return pos
+                  pos += len(l)
+              return None
           first = re.search(r"claude[\s\W_]*test[\s\W_]*prompt", raw, re.I)
           head = re.search(r"^##[ \t]+Claude test prompt[ \t]*$", body, re.I | re.M)
-          starts = ([first.start()] if first else []) + ([kept(raw)[head.start()]] if head else [])
+          raw_line, body_line = first_line(raw), first_line(body)
+          starts = (([first.start()] if first else []) + ([kept(raw)[head.start()]] if head else [])
+                    + ([raw_line] if raw_line is not None else [])
+                    + ([kept(raw)[body_line]] if body_line is not None and body_line < len(body) else []))
           seen = prompt + "\n" + (raw[min(starts):] if starts else raw)
           placeholders = re.findall(r"<(?:role|PR URL|dev URL|step|result|dev host[^>]*|for example[^>]*|refused[^>]*)>", prompt)
           if not prompt:
               errors.append("'## Claude test prompt' has no fenced prompt.")
           elif placeholders:
-              errors.append(f"The Claude test prompt still has {len(placeholders)} template placeholder(s), such as {placeholders[0]}.")
+              errors.append(f"The Claude test prompt still has {len(placeholders)} template placeholder(s), such as {' '.join(placeholders[0].split())}.")
           # Only the dev environment and GitHub may be named. A prod host, or a
           # host whose environment cannot be told, is refused.
           # Every authority is read: after a scheme, after a bare '//', and
@@ -169,11 +184,20 @@ jobs:
           # A tab or line break among the slashes is dropped by browsers, so it
           # is read through, and a scheme with nothing read after it is refused
           # rather than skipped (#62 review, F10).
-          for m in re.finditer(r"(?:(https?:)[\\/\t\r\n]*|[\\/][\t\r\n]*[\\/])([^\s/\\?#]*)", seen, re.I):
+          # A tab or line break inside the scheme is dropped too, so 'ht<TAB>tps:'
+          # is 'https:' (#62 review, F12). A bare run of slashes is read whole,
+          # as the scheme run is, so a third slash or a tab or line break among
+          # them cannot leave an empty capture before the host (#62 review,
+          # F11). A bare '//' with nothing read after it, such as a '// note'
+          # comment in code, is still skipped. A line in code that ends in '//'
+          # reads the next line's first word as a host, and fails closed.
+          ws = r"[\t\r\n]*"
+          scheme = "h" + ws + "t" + ws + "t" + ws + "p" + "(?:" + ws + "s)?" + ws + ":"
+          for m in re.finditer(r"(?:(" + scheme + r")[\\/\t\r\n]*|[\\/][\t\r\n]*[\\/][\\/\t\r\n]*)([^\s/\\?#]*)", seen, re.I):
               a = m.group(2).rstrip(".,;!)]}>'\"`")
               if not a:
                   if m.group(1):
-                      odd.add(m.group(1).lower() + "?")
+                      odd.add(re.sub(r"\s", "", m.group(1)).lower() + "?")
                   continue
               h = re.sub(r":[0-9]*$", "", a)
               if re.search(r"[@\\%\x00-\x1f\x7f]", a) or not re.fullmatch(r"[a-z0-9.-]+", h, re.I):
