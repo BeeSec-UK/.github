@@ -30,7 +30,10 @@ jobs:
           persist-credentials: false
       - name: Run every test
         run: |
-          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml
+          # PyYAML comes with the runner image's Python. If it is missing the
+          # run fails, rather than install whatever PyYAML is latest (#55
+          # review, L3).
+          python3 -c 'import yaml' 2>/dev/null || { echo "::error::PyYAML is not on this runner's python3, and the tests need it"; exit 1; }
           fails=0
           for t in tests/*.test.sh; do
             [ -e "$t" ] || continue

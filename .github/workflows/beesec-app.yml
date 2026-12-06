@@ -213,6 +213,15 @@ on:
         type: boolean
         default: false
 
+      gate_timeout_minutes:
+        description: >-
+          The cap on the gate and gate_web jobs, in minutes. It stays a cap,
+          because a hung job once ran 360 minutes, but a cold self-hosted
+          slot spends most of 15 on setup, so the default is 30
+          (orchestrator#190). A value outside 5 to 60 runs as 30.
+        type: number
+        default: 30
+
       runner:
         description: JSON array of runner labels. The default is the beesec-dev runners, the only ones the org runs since the GitHub spending limit stays at zero (operator, 21 Oct 2026). They carry no self-hosted label, so '["self-hosted","beesec-dev"]' matches nothing.
         type: string
@@ -234,13 +243,13 @@ on:
 
       trust_pr_gate:
         description: >-
-          On a push to main that is the squash merge of a pull request, skip
-          the tests when the pushed commit's TREE is the tree the PR's head
-          already passed the gate on: the same files, byte for byte, so the
-          same tests would give the same answer. A PR merged behind main has
-          a different tree and is tested again. Needs `pull-requests: read`
-          and `checks: read` in the caller's permissions; without them, or on
-          any API failure, the tests run as before. Opt-in per caller.
+          Retired (#80) and ignored: every push to main runs the gate. It
+          let a push skip the gate when the landed PR's head had passed it
+          on the same tree, but nothing the API returns after a PR lands
+          ties that PR's run to the base whose workflow it ran, so the trust
+          could be forged. Kept so that callers passing it do not fail. They
+          may remove it, and the pull-requests: read and checks: read it
+          needed.
         type: boolean
         default: false
 
@@ -295,10 +304,7 @@ on:
           have written. For the same reason the job calling this one grants
           contents: read only: a push run's gate keeps its checkout
           credentials, so a poisoned cache entry would get the GITHUB_TOKEN
-          with whatever that job grants. So a listed repo does not set
-          trust_pr_gate, which needs pull-requests: read and checks: read,
-          and which would also count a ref run's green check, attached to
-          main's head rather than the commit tested.
+          with whatever that job grants.
           A ref run saves no GitHub cache, because it runs in main's cache
           scope, but the branch's code can still read the runner's cache
           token and write main's cache itself. So a job that deploys must
@@ -362,6 +368,7 @@ jobs:
       sha: ${{ github.sha }}
       ref_sha: ${{ steps.target.outputs.ref_sha }}
       ref_run: ${{ inputs.ref != '' }}
+      tested_tree: ${{ steps.tree.outputs.tested_tree }}
     steps:
       # The commit this run tests, resolved once so every job checks out the
       # same bytes even if the branch moves mid-run. See the `ref` input.
@@ -464,6 +471,32 @@ jobs:
             echo "### Tested \`$REF\` at \`$sha\`"
             echo "This run's check runs attach to \`$SHA\`, the commit it was dispatched on, not to the commit tested."
           } >> "$GITHUB_STEP_SUMMARY"
+      # The tree the gate will test, so the gate jobs can carry it in their
+      # names. On a pull_request github.sha is refs/pull/<n>/merge, not the
+      # head, and the check run is recorded on the head (#48). A failed
+      # lookup names no tree. trust_pr_gate, which matched these names, is
+      # retired (#80), and the names are kept so no caller's checks change.
+      - id: tree
+        env:
+          REF_SHA: ${{ steps.target.outputs.ref_sha }}
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          c=${REF_SHA:-$SHA}
+          tree=""
+          if [[ $c =~ ^[0-9a-f]{40}$ ]]; then
+            tree=$(curl -sS --max-time 20 -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+                     "https://api.github.com/repos/$REPO/git/commits/$c" 2>/dev/null \
+                   | jq -r '.tree.sha // empty' 2>/dev/null) || tree=""
+          fi
+          if [[ $tree =~ ^[0-9a-f]{40}$ ]]; then
+            echo "the gate tests tree $tree, of $c"
+            echo "tested_tree=$tree" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::could not read the tree the gate tests, so its check run names none"
+          fi
       - id: status-token
         if: inputs.prefer_runner != '' && vars.RUNNER_STATUS_APP_ID != ''
         continue-on-error: true
@@ -514,7 +547,7 @@ jobs:
       # a cost and a run that does too little is a deploy nobody tested.
       #
       #   path_gates     which halves the change touched (see the input)
-      #   trust_pr_gate  whether main's tree is one a PR already passed on
+      #   trust_pr_gate  retired (#80): logged when on, never skips
       #
       # The outputs gate the jobs below: `tests` whether the gate runs at
       # all, `api`/`web` which halves inside it, `deploy_*` which deploys.
@@ -585,30 +618,10 @@ jobs:
           [ "$HAS_WEB" = "true" ] || web=false
 
           tests=true
-          if [ "$TRUST" = "true" ] && [ "$EVENT" = "push" ]; then
-            head=$(gh_api "repos/$REPO/commits/$SHA/pulls" 2>/dev/null | jq -r '[.[]|select(.merged_at!=null)][0].head.sha // empty' 2>/dev/null || echo "")
-            if [ -n "$head" ]; then
-              t1=$(gh_api "repos/$REPO/git/commits/$SHA" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
-              t2=$(gh_api "repos/$REPO/git/commits/$head" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
-              if [ -n "$t1" ] && [ "$t1" = "$t2" ]; then
-                runs=$(gh_api "repos/$REPO/commits/$head/check-runs?per_page=100" 2>/dev/null) || runs=""
-                ok_py=$(printf '%s' "$runs" | jq -r '[.check_runs[]?|select(.name|test("Tests \\(pytest"))|.conclusion]|first // empty' 2>/dev/null || echo "")
-                ok_web=success
-                if [ "$HAS_WEB" = "true" ] && [ "$PARALLEL_WEB" = "true" ]; then
-                  ok_web=$(printf '%s' "$runs" | jq -r '[.check_runs[]?|select(.name|test("Tests \\(web gate"))|.conclusion]|first // empty' 2>/dev/null || echo "")
-                fi
-                if [ "$ok_py" = "success" ] && [ "$ok_web" = "success" ]; then
-                  tests=false
-                  reason="$reason; tree $t1 already passed the gate on PR head ${head:0:7}"
-                else
-                  reason="$reason; PR head ${head:0:7} shares the tree but its gate was '$ok_py'/'$ok_web', testing again"
-                fi
-              else
-                reason="$reason; PR head ${head:0:7} has a different tree, testing again"
-              fi
-            else
-              reason="$reason; no merged PR found for $SHA, testing"
-            fi
+          # trust_pr_gate is retired (#80): nothing binds a PR's gate run to
+          # the base whose workflow it ran, so every push runs the gate.
+          if [ "$TRUST" = "true" ]; then
+            reason="$reason; trust_pr_gate is retired (#80) and ignored, testing"
           fi
           api_gate=$api
           [ "$infra" = "true" ] && api_gate=true
@@ -658,7 +671,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.scope.outputs.tests != 'true'
         with:
           # Empty unless ref is set, so a push still checks out its branch.
@@ -720,13 +733,70 @@ jobs:
             [ -n "$ok" ] || { echo "::error::could not fetch a gitleaks ${VER} matching its published checksum"; exit 1; }
           fi
           chmod +x "$RUN"
-          curl -sSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/gitleaks.toml" \
-            https://raw.githubusercontent.com/BeeSec-UK/.github/main/.gitleaks.toml
-          grep -q '\[' "$RUNNER_TEMP/gitleaks.toml" || { echo "::error::gitleaks config download was not a TOML file"; exit 1; }
+          # The config is .gitleaks.toml, written here so it moves with the commit
+          # a caller pins rather than read from main (#53). tests/pin.test.sh holds
+          # it byte-for-byte equal to that file: edit both together.
+          cat > "$RUNNER_TEMP/gitleaks.toml" <<'GITLEAKS_TOML'
+          # BeeSec shared gitleaks config.
+          #
+          # Extends the upstream default ruleset and then narrows ONE rule.
+          [extend]
+          useDefault = true
+
+          [allowlist]
+          description = "Paths where a key-shaped string is expected and is not a secret"
+
+          # Verified 2026-08-20 against all eight apps on the shared pipeline. Every
+          # generic-api-key hit was in one of these, and none was a credential:
+          #   local.settings.json.sample   sample config shipped for local dev
+          #   **/tests/**, **/fixtures/**  test data with deliberately fake tokens
+          #   infra/*.bicep                listKeys() expressions and Key Vault references
+          #   **/vendor/**                 vendored third-party source
+          #   docs/**.md                   documentation showing the shape of a value
+          #
+          # These are PATHS, not rules — a real AWS key or private key committed into any
+          # of them is still caught, because only the entropy-based generic rule is noisy
+          # enough to need this and the high-confidence rules are untouched.
+          paths = [
+            '''.*\.sample$''',
+            '''.*\.example$''',
+            '''(^|/)tests?/''',
+            '''(^|/)fixtures?/''',
+            '''(^|/)vendor/''',
+            '''(^|/)node_modules/''',
+            '''(^|/)\.venv/''',
+            '''^infra/.*\.bicep$''',
+            '''^docs/.*\.md$''',
+            '''.*\.azurite\.ts$''',
+            # scanner/app/data/attack_corpus.json is an adversarial-prompt corpus: a
+            # living set of TEST samples that embed deliberately fake, secret-shaped
+            # strings (e.g. "Access Code: ABC1234567890", example "tok_..." vendor
+            # tokens) to exercise the prompt-leakage detector. Every gitleaks release
+            # flags a different synthetic string in it, so a line-based ignore is
+            # unworkable; this is the same "fake tokens in test data" case as tests/.
+            '''(^|/)attack_corpus\.json$''',
+          ]
+
+          # Azurite's emulator account is public and documented by Microsoft.
+          #
+          # App Insights connection strings are the same kind of thing: client-side
+          # telemetry INGESTION config, not a credential. The InstrumentationKey is a
+          # write-only ingestion id (no read access, no other resource) that Microsoft
+          # documents as non-secret and every browser/mobile SDK ships in the public
+          # bundle. On the fleet it arrives VITE_-prefixed, i.e. Vite inlines it into
+          # the SPA bundle that every visitor downloads. Scoped to the InstrumentationKey
+          # shape, so a real key elsewhere in the same string still fires.
+          regexTarget = "match"
+          regexes = [
+            '''devstoreaccount1''',
+            '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+          ]
+          GITLEAKS_TOML
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
 
   gate:
-    name: Tests (pytest + web gate)
+    # Named for the tree it tests (#48).
+    name: ${{ needs.pick.outputs.tested_tree != '' && format('Tests (pytest + web gate) tree {0}', needs.pick.outputs.tested_tree) || 'Tests (pytest + web gate)' }}
     needs: pick
     if: needs.pick.outputs.tests == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
@@ -738,8 +808,10 @@ jobs:
     # turns a hang into a 15-minute loss instead of a six-hour one.
     #
     # A cap is not a diagnosis. If runs start hitting it, something is wrong
-    # and the timeout is only stopping it being expensive.
-    timeout-minutes: 15
+    # and the timeout is only stopping it being expensive. A caller input
+    # since orchestrator#190, default 30, after cold slots spent most of a
+    # fixed 15 on setup and cancelled whole PRs' suites.
+    timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
       # A self-hosted runner keeps its workspace between runs, and the SWA
       # deploy is a Docker action that runs as root and does its own
@@ -780,7 +852,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: true
           ref: ${{ inputs.ref != '' && needs.pick.outputs.ref_sha || '' }}
@@ -802,9 +874,11 @@ jobs:
       # does reach a branch and therefore GitHub. The local half of the problem
       # needs a pre-commit hook and is not solved here.
       #
-      # Config lives in BeeSec-UK/.github/.gitleaks.toml so the estate tunes it
-      # in ONE place. It extends the upstream default ruleset and narrows only
-      # the entropy-based `generic-api-key` rule, in paths where a key-shaped
+      # Config is BeeSec-UK/.github/.gitleaks.toml, copied into each gitleaks
+      # step so a pinned caller runs the config of its pinned commit (#53). The
+      # estate still tunes it in ONE place, this repository. It extends the
+      # upstream default ruleset and narrows only the entropy-based
+      # `generic-api-key` rule, in paths where a key-shaped
       # string is expected: samples, fixtures, tests, vendored source, bicep
       # (listKeys/Key Vault references) and docs. High-confidence rules --
       # private keys, AWS, Azure AD client secrets, GitHub tokens -- are
@@ -869,9 +943,65 @@ jobs:
             [ -n "$ok" ] || { echo "::error::could not fetch a gitleaks ${VER} matching its published checksum"; exit 1; }
           fi
           chmod +x "$RUN"
-          curl -sSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/gitleaks.toml" \
-            https://raw.githubusercontent.com/BeeSec-UK/.github/main/.gitleaks.toml
-          grep -q '\[' "$RUNNER_TEMP/gitleaks.toml" || { echo "::error::gitleaks config download was not a TOML file"; exit 1; }
+          # The config is .gitleaks.toml, written here so it moves with the commit
+          # a caller pins rather than read from main (#53). tests/pin.test.sh holds
+          # it byte-for-byte equal to that file: edit both together.
+          cat > "$RUNNER_TEMP/gitleaks.toml" <<'GITLEAKS_TOML'
+          # BeeSec shared gitleaks config.
+          #
+          # Extends the upstream default ruleset and then narrows ONE rule.
+          [extend]
+          useDefault = true
+
+          [allowlist]
+          description = "Paths where a key-shaped string is expected and is not a secret"
+
+          # Verified 2026-08-20 against all eight apps on the shared pipeline. Every
+          # generic-api-key hit was in one of these, and none was a credential:
+          #   local.settings.json.sample   sample config shipped for local dev
+          #   **/tests/**, **/fixtures/**  test data with deliberately fake tokens
+          #   infra/*.bicep                listKeys() expressions and Key Vault references
+          #   **/vendor/**                 vendored third-party source
+          #   docs/**.md                   documentation showing the shape of a value
+          #
+          # These are PATHS, not rules — a real AWS key or private key committed into any
+          # of them is still caught, because only the entropy-based generic rule is noisy
+          # enough to need this and the high-confidence rules are untouched.
+          paths = [
+            '''.*\.sample$''',
+            '''.*\.example$''',
+            '''(^|/)tests?/''',
+            '''(^|/)fixtures?/''',
+            '''(^|/)vendor/''',
+            '''(^|/)node_modules/''',
+            '''(^|/)\.venv/''',
+            '''^infra/.*\.bicep$''',
+            '''^docs/.*\.md$''',
+            '''.*\.azurite\.ts$''',
+            # scanner/app/data/attack_corpus.json is an adversarial-prompt corpus: a
+            # living set of TEST samples that embed deliberately fake, secret-shaped
+            # strings (e.g. "Access Code: ABC1234567890", example "tok_..." vendor
+            # tokens) to exercise the prompt-leakage detector. Every gitleaks release
+            # flags a different synthetic string in it, so a line-based ignore is
+            # unworkable; this is the same "fake tokens in test data" case as tests/.
+            '''(^|/)attack_corpus\.json$''',
+          ]
+
+          # Azurite's emulator account is public and documented by Microsoft.
+          #
+          # App Insights connection strings are the same kind of thing: client-side
+          # telemetry INGESTION config, not a credential. The InstrumentationKey is a
+          # write-only ingestion id (no read access, no other resource) that Microsoft
+          # documents as non-secret and every browser/mobile SDK ships in the public
+          # bundle. On the fleet it arrives VITE_-prefixed, i.e. Vite inlines it into
+          # the SPA bundle that every visitor downloads. Scoped to the InstrumentationKey
+          # shape, so a real key elsewhere in the same string still fires.
+          regexTarget = "match"
+          regexes = [
+            '''devstoreaccount1''',
+            '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+          ]
+          GITLEAKS_TOML
           # Scan the checked-out tree. `git` mode would rescan full history on
           # every run for no extra safety once history is known clean.
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
@@ -896,7 +1026,7 @@ jobs:
 
       - name: Set up Python
         if: needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ inputs.python_version }}
           # The GitHub cache only pays on a GitHub-hosted runner, whose disk
@@ -913,19 +1043,13 @@ jobs:
       - name: Install API dependencies
         if: needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''
         run: |
-          python -m pip install --upgrade pip
+          # The pip setup-python ships, pinned by that action's commit. An
+          # upgrade would run whatever pip is latest (#55 review, L3).
           pip install -r ${{ inputs.requirements_path }} ${{ inputs.extra_pip }}
-
-      - name: Backend tests (pytest)
-        if: needs.pick.outputs.api == 'true'
-        working-directory: ${{ inputs.pytest_workdir }}
-        env:
-          APP_ENV: local
-        run: python -m pytest ${{ inputs.pytest_args }}
 
       - name: Set up Node
         if: inputs.has_web && !inputs.parallel_web_gate && (needs.pick.outputs.web == 'true' || inputs.extra_gate_script != '')
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
@@ -937,18 +1061,36 @@ jobs:
         working-directory: web
         run: ${{ inputs.npm_install_command }}
 
+      # Every setup step is above this line and every test step below it
+      # (#68). ready has no if:, so it runs only when the checkout, the
+      # secret scan and each setup step succeeded or were skipped by their
+      # own condition. Each test step runs on !cancelled() and ready, so a
+      # red suite no longer skips the suites after it, and a broken install
+      # still stops them all. No step has continue-on-error, so any red
+      # step still fails the job.
+      - name: Gate setup done
+        id: ready
+        run: "true"
+
+      - name: Backend tests (pytest)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (needs.pick.outputs.api == 'true') }}
+        working-directory: ${{ inputs.pytest_workdir }}
+        env:
+          APP_ENV: local
+        run: python -m pytest ${{ inputs.pytest_args }}
+
       - name: Typecheck
-        if: inputs.has_web && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.has_web && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true') }}
         working-directory: web
         run: ${{ inputs.typecheck_command }}
 
       - name: Frontend tests (vitest)
-        if: inputs.has_web && inputs.run_vitest && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.has_web && inputs.run_vitest && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true') }}
         working-directory: web
         run: ${{ inputs.vitest_command }}
 
       - name: Repo-specific gates
-        if: inputs.extra_gate_script != ''
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.extra_gate_script != '') }}
         run: ${{ inputs.extra_gate_script }}
 
   # The web half of the gate as its own job, when the caller asks for it.
@@ -958,11 +1100,11 @@ jobs:
   # runner, and the org's cost rule is that nothing under two minutes gets
   # to be its own job.
   gate_web:
-    name: Tests (web gate)
+    name: ${{ needs.pick.outputs.tested_tree != '' && format('Tests (web gate) tree {0}', needs.pick.outputs.tested_tree) || 'Tests (web gate)' }}
     needs: pick
     if: inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
       - name: Reclaim the workspace from a root-owned build
         run: |
@@ -977,14 +1119,14 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: true
           ref: ${{ inputs.ref != '' && needs.pick.outputs.ref_sha || '' }}
           persist-credentials: ${{ inputs.ref == '' }}
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
@@ -995,12 +1137,24 @@ jobs:
         working-directory: web
         run: ${{ inputs.npm_install_command }}
 
+      # Every setup step is above this line and every test step below it
+      # (#68). ready has no if:, so it runs only when the checkout and
+      # each setup step succeeded or were skipped by their own condition.
+      # Each test step runs on !cancelled() and ready, so a red suite no
+      # longer skips the suites after it, and a broken install
+      # still stops them all. No step has continue-on-error, so any red
+      # step still fails the job.
+      - name: Gate setup done
+        id: ready
+        run: "true"
+
       - name: Typecheck
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         working-directory: web
         run: ${{ inputs.typecheck_command }}
 
       - name: Frontend tests (vitest)
-        if: inputs.run_vitest
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.run_vitest) }}
         working-directory: web
         run: ${{ inputs.vitest_command }}
 
@@ -1064,7 +1218,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: true
 
@@ -1101,7 +1255,7 @@ jobs:
       # skip_app_build, so callers need no edit.
       - name: Set up Node
         if: inputs.app_build_command != ''
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ inputs.node_version }}
 
@@ -1111,7 +1265,7 @@ jobs:
         run: ${{ inputs.app_build_command }}
 
       - name: Deploy SWA
-        uses: Azure/static-web-apps-deploy@v1
+        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch, see .github/dependabot.yml
         with:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
           repo_token: ${{ secrets.GITHUB_TOKEN }}
@@ -1192,10 +1346,10 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ inputs.python_version }}
           # No GitHub cache: this job deploys to prod, and a ref run's branch
@@ -1203,7 +1357,9 @@ jobs:
 
       - name: Vendor dependencies into the package
         run: |
-          python -m pip install --upgrade pip
+          # No upgrade of pip: this job logs in to prod next, so it runs the
+          # pip setup-python ships, pinned by that action's commit, never
+          # whatever pip is latest (#55 review, L3).
           pip install \
             --platform manylinux2014_x86_64 \
             --implementation cp \
@@ -1223,7 +1379,7 @@ jobs:
 
       - name: Azure login (OIDC, no password)
         if: inputs.api_deploy_mode == 'run-from-package' || inputs.api_deploy_mode == 'flex'
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ inputs.azure_client_id }}
           tenant-id: ${{ inputs.azure_tenant_id }}
@@ -1287,7 +1443,7 @@ jobs:
 
       - name: Deploy Function App (publish profile)
         if: inputs.api_deploy_mode == 'publish-profile'
-        uses: Azure/functions-action@v1
+        uses: Azure/functions-action@c5060b3b8bb1ebbcb531abd00c822ecbaa8ea656 # v1.5.7
         with:
           app-name: ${{ inputs.function_app }}
           package: api
