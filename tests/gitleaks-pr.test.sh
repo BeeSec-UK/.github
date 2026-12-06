@@ -155,6 +155,26 @@ PATH_SAVED=$PATH; PATH="$T/stalebin:$PATH"
 run "a stale shallow entry inside the PR fails rather than hide a commit" 1
 PATH=$PATH_SAVED
 
+# The same, after the PR has brought in a main that moved on two commits,
+# and main has then moved on again, so the base the PR is checked against is
+# a later commit than the one it brought in. Fetched one deep, the base does
+# not show that main's commits are its ancestors, so they are in the range
+# and must not make up the count the stale entry takes away (#35 review, the
+# range check).
+mkrepo stalemain; pr_commit "x = 1"; pr_commit "k = FAKESECRET"; pr_commit "y = 2"
+git -C "$R.origin" switch -q main
+for i in 1 2; do printf 'main %s\n' "$i" > "$R.origin/main$i.py"; git -C "$R.origin" add -A; git -C "$R.origin" commit -qm "main moves on $i"; done
+git -C "$R.origin" switch -q pr; git -C "$R.origin" merge -q --no-edit main >/dev/null
+git -C "$R.origin" switch -q main
+for i in 3 4; do printf 'main %s\n' "$i" > "$R.origin/main$i.py"; git -C "$R.origin" add -A; git -C "$R.origin" commit -qm "main moves on $i"; done
+BASE=$(git -C "$R.origin" rev-parse HEAD); git -C "$R.origin" switch -q pr; checkout
+STALE=$(git -C "$R.origin" rev-parse HEAD^1~1)
+printf '#!/bin/sh\n%s "$@" || exit $?\nfor a; do [ "$a" = fetch ] && %s cat-file -e %s 2>/dev/null && { echo %s >> "$(%s rev-parse --git-path shallow)"; break; }; done\nexit 0\n' \
+  "$(command -v git)" "$(command -v git)" "$STALE" "$STALE" "$(command -v git)" > "$T/stalebin/git"; chmod +x "$T/stalebin/git"
+PATH="$T/stalebin:$PATH"
+run "a stale shallow entry inside a PR that brought main in fails" 1
+PATH=$PATH_SAVED
+
 mkrepo badcount; pr_commit "x = 1"; checkout
 run "a non-numeric commit count fails" 1 "1; rm -rf /"
 run "a zero commit count fails" 1 "0"
