@@ -863,6 +863,19 @@ jobs:
           # shellcheck disable=SC2086
           n=$(git rev-list --count "$BASE..$PR_HEAD" $edges)
           [ "$n" -ge "$COMMITS" ] || { echo "::error::the scan range holds $n commit(s) and the PR has $COMMITS, so a stale shallow entry would hide some. Clear the runner's workspace."; exit 1; }
+          # When the PR has brought main in, main's commits are in the range
+          # too and can make up that count, so it is not enough on its own.
+          # The PR's own line, its first parents back from the head, must
+          # hold no shallow entry either. The fetch leaves its own edges
+          # $COMMITS or more commits back from the head, beyond that line
+          # (#35 review, the range check).
+          # The line is read first, so a git error fails the step under set -e.
+          sh=$(git rev-parse --git-path shallow)
+          own=$(git rev-list --first-parent --max-count="$COMMITS" "$PR_HEAD" "^$BASE")
+          if [ -s "$sh" ] && [ -n "$own" ] && grep -qxF -f "$sh" <<< "$own"; then
+            echo "::error::a commit on the PR's own line is a shallow entry, so the scan would stop there. Clear the runner's workspace."
+            exit 1
+          fi
           # The PR controls its own tree, so neither its .gitleaksignore nor a
           # gitleaks:allow comment is honoured. The ignore path is an empty file
           # of ours, and the scan is pointed at the git directory, because
@@ -1321,6 +1334,19 @@ jobs:
           # shellcheck disable=SC2086
           n=$(git rev-list --count "$BASE..$PR_HEAD" $edges)
           [ "$n" -ge "$COMMITS" ] || { echo "::error::the scan range holds $n commit(s) and the PR has $COMMITS, so a stale shallow entry would hide some. Clear the runner's workspace."; exit 1; }
+          # When the PR has brought main in, main's commits are in the range
+          # too and can make up that count, so it is not enough on its own.
+          # The PR's own line, its first parents back from the head, must
+          # hold no shallow entry either. The fetch leaves its own edges
+          # $COMMITS or more commits back from the head, beyond that line
+          # (#35 review, the range check).
+          # The line is read first, so a git error fails the step under set -e.
+          sh=$(git rev-parse --git-path shallow)
+          own=$(git rev-list --first-parent --max-count="$COMMITS" "$PR_HEAD" "^$BASE")
+          if [ -s "$sh" ] && [ -n "$own" ] && grep -qxF -f "$sh" <<< "$own"; then
+            echo "::error::a commit on the PR's own line is a shallow entry, so the scan would stop there. Clear the runner's workspace."
+            exit 1
+          fi
           # The PR controls its own tree, so neither its .gitleaksignore nor a
           # gitleaks:allow comment is honoured. The ignore path is an empty file
           # of ours, and the scan is pointed at the git directory, because

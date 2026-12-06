@@ -54,7 +54,7 @@ PICK_STEP = [
     ('Reclaim the workspace from a root-owned build', '68857b5e4ee82a2940665dd3ce6df1c9e18f31a3589fea19bbd1121df2a17c8e'),
     ('actions/checkout@11d5960a326750d5838078e36cf38b85af677262', '6676d5d3cfa20188a57a0d302610917fbedf78adaa0a7640eaaaf67019568b32'),
     ('Secret scan (gitleaks), because the gate is skipped', '3ce3c9ddf539b17f9e200567f78db23aa62bcd084fb2361293dfe8c22742d8ee'),
-    ('gitleaks_pr', '00db43fd6427905c0a9d911ca751b3424147c8302cd8a9d6feb57c4c65d58e7d'),
+    ('gitleaks_pr', '8d4c8ae550599726ba437106decff3f17d068e75fb28442e7d5ec90b3d827ab4'),
     ('scrub', 'b7241d3961436edf408c5bfe2a674cff90426d90234a13a682b2fd8bb183da2f'),
 ]
 # Every input pick or a deploy job's if: reads, as defined minus its description.
