@@ -1054,6 +1054,9 @@ jobs:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
           cache: ${{ runner.environment == 'github-hosted' && inputs.ref == '' && 'npm' || '' }}
+          # From v5 an empty cache means auto-detect from package.json's
+          # packageManager field, not off. Off, so the line above decides.
+          package-manager-cache: false
           cache-dependency-path: web/package-lock.json
 
       - name: Install web dependencies
@@ -1131,6 +1134,9 @@ jobs:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
           cache: ${{ runner.environment == 'github-hosted' && inputs.ref == '' && 'npm' || '' }}
+          # From v5 an empty cache means auto-detect from package.json's
+          # packageManager field, not off. Off, so the line above decides.
+          package-manager-cache: false
           cache-dependency-path: web/package-lock.json
 
       - name: Install web dependencies
@@ -1258,6 +1264,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
+          # A job that deploys restores no GitHub cache (see the rule on the
+          # gate's caches), and from v5 setup-node caches npm by itself
+          # unless told not to.
+          package-manager-cache: false
 
       - name: Build frontend
         if: inputs.app_build_command != ''
