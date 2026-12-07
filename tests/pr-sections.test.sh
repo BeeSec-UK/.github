@@ -182,5 +182,36 @@ fi
 # A '//' with a space after it, such as a code comment, names no host.
 check 24a-line-comment-in-code.json      pass "24a. a '// comment' in code passes"
 
+# The phrase in a setext heading whose text runs over three or more lines is
+# found by searching per paragraph, not per pair of lines (#62 review, F14).
+check 25a-host-setext-3-line-comment.json  fail "25a. a three-line setext heading, comment-split, with a prod host" "names a host that is not dev"
+check 25b-host-setext-3-line-tag.json      fail "25b. a three-line setext heading, tag on third line, with a prod host" "names a host that is not dev"
+check 25c-host-setext-3-line-entity.json   fail "25c. a three-line setext heading, entity on third line, with a prod host" "names a host that is not dev"
+# A dot entity, a zero-width character or an ideographic full stop before
+# '.beesec.co.uk' hides the host from the suffix regex (#62 review, F15).
+check 26a-host-zwsp-dot.json              fail "26a. a bare BeeSec host with a zero-width space before the dot" "names a host that is not dev"
+check 26b-host-entity-dot.json            fail "26b. a bare BeeSec host with an entity-encoded dot" "names a host that is not dev"
+check 26c-host-ideographic-dot.json       fail "26c. a bare BeeSec host with an ideographic full stop" "names a host that is not dev"
+# An entity-encoded colon in a scheme hides the authority from the literal
+# regex (#62 review, F16).
+check 27a-host-entity-colon-name.json     fail "27a. 'https' and an entity-name colon" "names a host that is not dev"
+check 27b-host-entity-colon-number.json   fail "27b. 'https' and an entity-number colon" "names a host that is not dev"
+
+# The first_line search reads per paragraph, so a non-Dependabot body of
+# 65,536 line breaks must still finish in seconds (#62 security pass, timing
+# note). Fixture 6 is a person's PR that passes, so the full code path runs.
+python3 -I - "$FX/06-human-sections.json" "$T/big-person.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["pull_request"]["body"] = "\n" * 65000 + d["pull_request"]["body"]
+json.dump(d, open(sys.argv[2], "w"))
+PY
+start=$(date +%s)
+if GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/big-person.json" timeout 10 python3 "$T/check.py" >/dev/null 2>&1; then
+  pass "a 65,536-line-break person body is read in $(( $(date +%s) - start )) s"
+else
+  fail "a 65,536-line-break person body is read in under 10 s" "exit $? after $(( $(date +%s) - start )) s"
+fi
+
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
 [ "$fails" -eq 0 ]
