@@ -225,9 +225,11 @@ jobs:
                   else:
                       hosts.add(h)
               for m in www_pat.finditer(text):
-                  a = m.group().rstrip(".,;!)]}>'\"`")
+                  a = m.group().rstrip(".,;!?:*_~)]}>'\"`")
                   h = re.sub(r":[0-9]*$", "", a)
-                  if re.fullmatch(r"[a-z0-9.-]+", h, re.I):
+                  if re.search(r"[@\\%\x00-\x1f\x7f]", a) or not re.fullmatch(r"[a-z0-9.-]+", h, re.I):
+                      odd.add(re.sub(r"[^a-z0-9.-]", "?", a.lower()))
+                  else:
                       hosts.add(h)
           for text in (host_text, html.unescape(host_text), unesc_bslash(html.unescape(host_text))):
               read_authorities(text)
@@ -236,7 +238,6 @@ jobs:
           # find every suffix match inside each run (#62 review, W1). Leading
           # dots and trailing hyphens are stripped so that '...honeycomb' and
           # 'prod-app.beesec.co.uk-' are still read (round nine).
-          suffixes = (".beesec.co.uk", ".azurewebsites.net", ".azurestaticapps.net", ".azure-api.net")
           host_run = re.compile(r"[a-z0-9.-]+", re.I)
           suffix_end = re.compile(r"\.(?:beesec\.co\.uk|azurewebsites\.net|azurestaticapps\.net|azure-api\.net)(?![a-z0-9])", re.I)
           def suffix_hosts(text):

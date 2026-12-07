@@ -217,6 +217,12 @@ check 30b-www-autolink.json              fail "30b. a www. autolink with no sche
 check 31a-host-leading-dots.json         fail "31a. a bare BeeSec host with leading dots" "names a host that is not dev"
 check 31b-host-ellipsis.json             fail "31b. a bare BeeSec host after an ellipsis" "names a host that is not dev"
 check 31c-host-trailing-hyphen.json      fail "31c. a bare BeeSec host with a trailing hyphen" "names a host that is not dev"
+# A www. autolink with trailing markup, an underscore label or '@' is refused
+# as an odd authority, not silently dropped (#62 review, F20).
+check 32a-www-bold.json                  fail "32a. a www. autolink in bold" "names a host that is not dev"
+check 32b-www-underscore.json            fail "32b. a www. autolink with an underscore label" "names a host that is not dev"
+check 32c-www-at.json                    fail "32c. a www. autolink with '@'" "names a host that is not dev"
+check 32d-www-github-bold.json           pass "32d. www.github.com in bold passes"
 
 # The first_line search reads per paragraph, so a non-Dependabot body of
 # 65,536 line breaks must still finish in seconds (#62 security pass, timing
