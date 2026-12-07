@@ -223,6 +223,10 @@ check 32a-www-bold.json                  fail "32a. a www. autolink in bold" "na
 check 32b-www-underscore.json            fail "32b. a www. autolink with an underscore label" "names a host that is not dev"
 check 32c-www-at.json                    fail "32c. a www. autolink with '@'" "names a host that is not dev"
 check 32d-www-github-bold.json           pass "32d. www.github.com in bold passes"
+# The attribution line's claude.com link is outside the host-checked sections,
+# so it passes. A claude.com link inside Try it on dev is still refused.
+check 33a-attribution-line.json          pass "33a. the attribution line with claude.com passes"
+check 33b-nondev-with-attribution.json   fail "33b. a non-dev host alongside the attribution line" "names a host that is not dev"
 
 # The first_line search reads per paragraph, so a non-Dependabot body of
 # 65,536 line breaks must still finish in seconds (#62 security pass, timing

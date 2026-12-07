@@ -265,7 +265,7 @@ jobs:
               h = h.lower().rstrip(".")
               if "prod" in h:
                   return False
-              if h in ("github.com", "www.github.com"):
+              if h in ("github.com", "www.github.com", "claude.com", "www.claude.com"):
                   return True
               if h.endswith("-dev.beesec.co.uk") or h.endswith(".dev.beesec.co.uk"):
                   return True
