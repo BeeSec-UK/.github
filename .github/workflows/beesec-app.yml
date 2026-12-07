@@ -1237,8 +1237,8 @@ jobs:
       # moves. varroa hit it on 2026-08-20 and hive hit the identical failure the
       # same day on adopting this pipeline. Every caller is exposed.
       #
-      # The runner has a current glibc. Building here and handing Oryx a finished
-      # bundle removes the class of failure rather than the instance.
+      # The runner has a current glibc. Building here and handing swa-deploy a
+      # finished bundle removes the class of failure rather than the instance.
       #
       # The caller contract is UNCHANGED: app_location and output_location still
       # mean what they did. The runner build composes them into the built path,
