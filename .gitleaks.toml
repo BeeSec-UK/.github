@@ -11,13 +11,14 @@ description = "Paths where a key-shaped string is expected and is not a secret"
 # generic-api-key hit was in one of these, and none was a credential:
 #   local.settings.json.sample   sample config shipped for local dev
 #   **/tests/**, **/fixtures/**  test data with deliberately fake tokens
-#   infra/*.bicep(param)         listKeys() expressions, Key Vault refs, public Entra client IDs
+#   infra/*.bicep                listKeys() expressions and Key Vault references
 #   **/vendor/**                 vendored third-party source
 #   docs/**.md                   documentation showing the shape of a value
 #
-# These are PATHS, not rules — a real AWS key or private key committed into any
-# of them is still caught, because only the entropy-based generic rule is noisy
-# enough to need this and the high-confidence rules are untouched.
+# WARNING: these are GLOBAL paths — gitleaks skips a matching file for EVERY
+# rule, not just generic-api-key. A real secret committed into one of these
+# paths is invisible to gitleaks. See issue #92 for scoping these to
+# generic-api-key only. New entries should use [[rules]] allowlists instead.
 paths = [
   '''.*\.sample$''',
   '''.*\.example$''',
@@ -26,7 +27,7 @@ paths = [
   '''(^|/)vendor/''',
   '''(^|/)node_modules/''',
   '''(^|/)\.venv/''',
-  '''^infra/.*\.bicep(param)?$''',
+  '''^infra/.*\.bicep$''',
   '''^docs/.*\.md$''',
   '''.*\.azurite\.ts$''',
   # scanner/app/data/attack_corpus.json is an adversarial-prompt corpus: a
@@ -52,3 +53,11 @@ regexes = [
   '''devstoreaccount1''',
   '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
 ]
+
+# .bicepparam files carry apiAudience (public Entra client IDs) that trip the
+# generic-api-key entropy rule. Scoped to that rule so a real secret in a
+# .bicepparam file is still caught by high-confidence rules.
+[[rules]]
+id = "generic-api-key"
+[rules.allowlist]
+paths = ['''^infra/.*\.bicepparam$''']
