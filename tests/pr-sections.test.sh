@@ -209,6 +209,14 @@ check 29a-host-htmlblock-blankline.json   fail "29a. a prod host behind an HTML-
 # Hosts are read over the whole body, so a non-dev link in 'Try it on dev'
 # is also refused (#62 review, round eight).
 check 30a-host-outside-prompt.json        fail "30a. a non-dev host in Try it on dev, not in the prompt" "names a host that is not dev"
+# A GFM www. autolink renders as a link even without a scheme (#62 review,
+# F19).
+check 30b-www-autolink.json              fail "30b. a www. autolink with no scheme" "names a host that is not dev"
+# Leading dots or a trailing hyphen do not hide a bare BeeSec host from the
+# suffix scan (#62 review, round nine).
+check 31a-host-leading-dots.json         fail "31a. a bare BeeSec host with leading dots" "names a host that is not dev"
+check 31b-host-ellipsis.json             fail "31b. a bare BeeSec host after an ellipsis" "names a host that is not dev"
+check 31c-host-trailing-hyphen.json      fail "31c. a bare BeeSec host with a trailing hyphen" "names a host that is not dev"
 
 # The first_line search reads per paragraph, so a non-Dependabot body of
 # 65,536 line breaks must still finish in seconds (#62 security pass, timing

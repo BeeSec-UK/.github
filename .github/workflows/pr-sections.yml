@@ -201,17 +201,18 @@ jobs:
           # rendered text (#62 review, F17).
           def unesc_bslash(s):
               return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", s)
-          # The host read covers the whole raw body, not just from the guessed
-          # start, so an HTML-block heading that splits the phrase across a
-          # blank line cannot move the read past a hidden fence. This fails
-          # closed on a prod host named in 'What it does', which is acceptable
-          # for a tripwire (#62 review, F18).
+          # The host read covers the whole raw body, so any non-dev host
+          # anywhere in the description is refused. This is acceptable for a
+          # tripwire (#62 review, F18).
           host_text = prompt + "\n" + raw
           # An entity-encoded colon, slash or other character in the scheme
           # hides the authority from the literal regex. Reading the decoded
           # text catches these (#62 review, F16).
           auth_pat = re.compile(r"(?:(" + scheme + r")[\\/\t\r\n]*|[\\/][\t\r\n]*[\\/][\\/\t\r\n]*)([^\s/\\?#]*)", re.I)
-          for text in (host_text, html.unescape(host_text), unesc_bslash(html.unescape(host_text))):
+          # A GFM www. autolink renders as a link even without a scheme, so
+          # 'www.example.com' is also read as an authority (#62 review, F19).
+          www_pat = re.compile(r"(?<![a-z0-9.-])www\.[^\s<>/\\?#]+", re.I)
+          def read_authorities(text):
               for m in auth_pat.finditer(text):
                   a = m.group(2).rstrip(".,;!)]}>'\"`")
                   if not a:
@@ -223,17 +224,31 @@ jobs:
                       odd.add(re.sub(r"[^a-z0-9.-]", "?", a.lower()))
                   else:
                       hosts.add(h)
+              for m in www_pat.finditer(text):
+                  a = m.group().rstrip(".,;!)]}>'\"`")
+                  h = re.sub(r":[0-9]*$", "", a)
+                  if re.fullmatch(r"[a-z0-9.-]+", h, re.I):
+                      hosts.add(h)
+          for text in (host_text, html.unescape(host_text), unesc_bslash(html.unescape(host_text))):
+              read_authorities(text)
           # A bare BeeSec or Azure host with no scheme is found by suffix.
           # The scan is linear: find candidate runs of host characters, then
-          # test each for a known suffix (#62 review, W1).
+          # find every suffix match inside each run (#62 review, W1). Leading
+          # dots and trailing hyphens are stripped so that '...honeycomb' and
+          # 'prod-app.beesec.co.uk-' are still read (round nine).
           suffixes = (".beesec.co.uk", ".azurewebsites.net", ".azurestaticapps.net", ".azure-api.net")
           host_run = re.compile(r"[a-z0-9.-]+", re.I)
+          suffix_end = re.compile(r"\.(?:beesec\.co\.uk|azurewebsites\.net|azurestaticapps\.net|azure-api\.net)(?![a-z0-9])", re.I)
           def suffix_hosts(text):
               for m in host_run.finditer(text):
-                  w = m.group()
-                  low = w.lower().rstrip(".")
-                  if any(low.endswith(s) for s in suffixes) and low != low[low.index("."):]:
-                      hosts.add(w.rstrip("."))
+                  w = m.group().strip(".-")
+                  if not w:
+                      continue
+                  low = w.lower()
+                  for sm in suffix_end.finditer(low):
+                      h = w[:sm.end()]
+                      if h:
+                          hosts.add(h)
           suffix_hosts(host_text)
           # A dot entity, a zero-width character or an ideographic full stop
           # hides a bare BeeSec or Azure host from the suffix regex. A
@@ -272,7 +287,7 @@ jobs:
           # body is read for one, whatever its headings do (#62 review round
           # four, honeycomb-11).
           if any(re.search(x, seen) or re.search(x, raw) for x in secret):
-              errors.append("The Claude test prompt holds something credential-shaped. Remove it: the reviewer signs in themselves.")
+              errors.append("The description holds something credential-shaped. Remove it: the reviewer signs in themselves.")
           for e in errors:
               print(f"::error title=PR description::{e}")
           if errors:
