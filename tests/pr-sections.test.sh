@@ -196,6 +196,16 @@ check 26c-host-ideographic-dot.json       fail "26c. a bare BeeSec host with an 
 # regex (#62 review, F16).
 check 27a-host-entity-colon-name.json     fail "27a. 'https' and an entity-name colon" "names a host that is not dev"
 check 27b-host-entity-colon-number.json   fail "27b. 'https' and an entity-number colon" "names a host that is not dev"
+# A Markdown backslash escape hides a colon or dot from the literal regex.
+# Removing the backslash before ASCII punctuation recovers the rendered text
+# (#62 review, F17).
+check 28a-host-bslash-colon.json          fail "28a. 'https' and a backslash-escaped colon" "names a host that is not dev"
+check 28b-host-bslash-dot.json            fail "28b. a bare BeeSec host with a backslash-escaped dot" "names a host that is not dev"
+check 28c-host-entity-slash-slash.json    fail "28c. entity-encoded double slash and a host" "names a host that is not dev"
+# An HTML-block heading split by a blank line cannot move the host read past
+# a hidden fence, because hosts are read over the whole raw body (#62 review,
+# F18).
+check 29a-host-htmlblock-blankline.json   fail "29a. a prod host behind an HTML-block heading split by a blank line" "names a host that is not dev"
 
 # The first_line search reads per paragraph, so a non-Dependabot body of
 # 65,536 line breaks must still finish in seconds (#62 security pass, timing

@@ -204,11 +204,22 @@ jobs:
           # reads the next line's first word as a host, and fails closed.
           ws = r"[\t\r\n]*"
           scheme = "h" + ws + "t" + ws + "t" + ws + "p" + "(?:" + ws + "s)?" + ws + ":"
+          # CommonMark backslash escapes hide a colon or dot from the literal
+          # regex. Removing the backslash before ASCII punctuation recovers the
+          # rendered text (#62 review, F17).
+          def unesc_bslash(s):
+              return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", s)
+          # The host read covers the whole raw body, not just from the guessed
+          # start, so an HTML-block heading that splits the phrase across a
+          # blank line cannot move the read past a hidden fence. This fails
+          # closed on a prod host named in 'What it does', which is acceptable
+          # for a tripwire (#62 review, F18).
+          host_text = prompt + "\n" + raw
           # An entity-encoded colon, slash or other character in the scheme
           # hides the authority from the literal regex. Reading the decoded
           # text catches these (#62 review, F16).
           auth_pat = re.compile(r"(?:(" + scheme + r")[\\/\t\r\n]*|[\\/][\t\r\n]*[\\/][\\/\t\r\n]*)([^\s/\\?#]*)", re.I)
-          for text in (seen, html.unescape(seen)):
+          for text in (host_text, html.unescape(host_text), unesc_bslash(html.unescape(host_text))):
               for m in auth_pat.finditer(text):
                   a = m.group(2).rstrip(".,;!)]}>'\"`")
                   if not a:
@@ -221,7 +232,7 @@ jobs:
                   else:
                       hosts.add(h)
           suffix_pat = r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:beesec\.co\.uk|azurewebsites\.net|azurestaticapps\.net|azure-api\.net))\b"
-          hosts |= set(re.findall(suffix_pat, seen, re.I))
+          hosts |= set(re.findall(suffix_pat, host_text, re.I))
           # A dot entity, a zero-width character or an ideographic full stop
           # hides a bare BeeSec or Azure host from the suffix regex. A
           # decoded, normalised copy catches these (#62 review, F15).
@@ -230,7 +241,8 @@ jobs:
               s = unicodedata.normalize("NFKC", s)
               s = "".join(c for c in s if not dropped(c))
               return s.replace("。", ".").replace("．", ".").replace("｡", ".")
-          hosts |= set(re.findall(suffix_pat, norm_dots(seen), re.I))
+          hosts |= set(re.findall(suffix_pat, norm_dots(host_text), re.I))
+          hosts |= set(re.findall(suffix_pat, unesc_bslash(norm_dots(host_text)), re.I))
           def dev(h):
               h = h.lower().rstrip(".")
               if "prod" in h:
