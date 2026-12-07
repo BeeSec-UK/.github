@@ -141,19 +141,11 @@ jobs:
           errors = [f"'## {n}' is empty. Review alerts go to the author until it is filled in."
                     for n in ("What it does", "Try it on dev") if not section(n)]
           prompt = fenced(body)
-          # A fence shows '<!-- -->' as plain text, and the reviewer reads the
-          # raw body, so the host and credential checks also read the raw body
-          # from the first mention of the prompt to the end, uncut. A cut by
-          # heading and fence would let a '## ' line, a decoy section or a
-          # fence line inside a comment end it early (#62 review, F5 and F7).
-          # The read starts no later than the prompt heading the stripped body
-          # finds, mapped back to the raw body, so a heading split by a comment
-          # cannot move it past the fence (#62 review, F8).
-          # It also starts no later than the first line, read with the next
-          # one, that says_prompt finds in the raw body or the stripped one,
-          # so a heading at any level or indent, with closing hashes, setext,
-          # or split by a comment or a tag, cannot move it past a fence
-          # either (#62 review, F8 host half, F13).
+          # Hosts are read over the fenced prompt plus the whole raw body,
+          # so no heading trick can move the read past a hidden fence (#62
+          # review, F18). This means any non-dev host anywhere in the body
+          # is refused, which is acceptable for a tripwire. The start
+          # finders below still decide where the credential check reads.
           def first_line(t):
               # Per paragraph, not per pair of lines, so a setext heading whose
               # text runs over three or more lines is found (#62 review, F14).
@@ -231,8 +223,18 @@ jobs:
                       odd.add(re.sub(r"[^a-z0-9.-]", "?", a.lower()))
                   else:
                       hosts.add(h)
-          suffix_pat = r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:beesec\.co\.uk|azurewebsites\.net|azurestaticapps\.net|azure-api\.net))\b"
-          hosts |= set(re.findall(suffix_pat, host_text, re.I))
+          # A bare BeeSec or Azure host with no scheme is found by suffix.
+          # The scan is linear: find candidate runs of host characters, then
+          # test each for a known suffix (#62 review, W1).
+          suffixes = (".beesec.co.uk", ".azurewebsites.net", ".azurestaticapps.net", ".azure-api.net")
+          host_run = re.compile(r"[a-z0-9.-]+", re.I)
+          def suffix_hosts(text):
+              for m in host_run.finditer(text):
+                  w = m.group()
+                  low = w.lower().rstrip(".")
+                  if any(low.endswith(s) for s in suffixes) and low != low[low.index("."):]:
+                      hosts.add(w.rstrip("."))
+          suffix_hosts(host_text)
           # A dot entity, a zero-width character or an ideographic full stop
           # hides a bare BeeSec or Azure host from the suffix regex. A
           # decoded, normalised copy catches these (#62 review, F15).
@@ -241,8 +243,8 @@ jobs:
               s = unicodedata.normalize("NFKC", s)
               s = "".join(c for c in s if not dropped(c))
               return s.replace("。", ".").replace("．", ".").replace("｡", ".")
-          hosts |= set(re.findall(suffix_pat, norm_dots(host_text), re.I))
-          hosts |= set(re.findall(suffix_pat, unesc_bslash(norm_dots(host_text)), re.I))
+          suffix_hosts(norm_dots(host_text))
+          suffix_hosts(unesc_bslash(norm_dots(host_text)))
           def dev(h):
               h = h.lower().rstrip(".")
               if "prod" in h:
@@ -255,7 +257,7 @@ jobs:
               return h.endswith(".azurewebsites.net") and (first.endswith("-dev") or "-dev-" in first)
           bad = sorted({h for h in hosts if not dev(h)} | odd)
           if bad:
-              errors.append("The Claude test prompt names a host that is not dev: " + ", ".join(bad) + ". Use the app's -dev.beesec.co.uk host.")
+              errors.append("The description names a host that is not dev: " + ", ".join(bad) + ". Use the app's -dev.beesec.co.uk host.")
           secret = [
               r"(?i)\b(password|passwd|pwd|secret|client[_-]?secret|api[_-]?key|token)\s*[:=]\s*[\"']?[^\s\"']{6,}",
               r"(?i)\bbearer\s+[a-z0-9._~+/-]{12,}",

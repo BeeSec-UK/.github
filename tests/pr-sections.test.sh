@@ -206,6 +206,9 @@ check 28c-host-entity-slash-slash.json    fail "28c. entity-encoded double slash
 # a hidden fence, because hosts are read over the whole raw body (#62 review,
 # F18).
 check 29a-host-htmlblock-blankline.json   fail "29a. a prod host behind an HTML-block heading split by a blank line" "names a host that is not dev"
+# Hosts are read over the whole body, so a non-dev link in 'Try it on dev'
+# is also refused (#62 review, round eight).
+check 30a-host-outside-prompt.json        fail "30a. a non-dev host in Try it on dev, not in the prompt" "names a host that is not dev"
 
 # The first_line search reads per paragraph, so a non-Dependabot body of
 # 65,536 line breaks must still finish in seconds (#62 security pass, timing
@@ -221,6 +224,33 @@ if GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/big-person.json" timeout
   pass "a 65,536-line-break person body is read in $(( $(date +%s) - start )) s"
 else
   fail "a 65,536-line-break person body is read in under 10 s" "exit $? after $(( $(date +%s) - start )) s"
+fi
+
+# The suffix scan must be linear, so a person body of 65,536 'a.' characters
+# finishes in seconds despite being a worst case for the old quadratic regex
+# (#62 review, W1).
+python3 -I - "$T/big-suffix.json" <<'PY'
+import json, sys
+d = {
+    "action": "opened",
+    "sender": {"login": "octo-person", "id": 1000001, "type": "User"},
+    "pull_request": {
+        "user": {"login": "octo-person", "id": 1000001, "type": "User"},
+        "head": {"ref": "feature/x"},
+        "draft": False,
+        "body": "a." * 32768
+            + "\n\n## What it does\n\nAdds a retry.\n\n"
+            + "## Try it on dev\n\nhttps://honeycomb-dev.beesec.co.uk\n\n"
+            + "## Claude test prompt\n\n```\nOpen https://honeycomb-dev.beesec.co.uk.\n```"
+    }
+}
+json.dump(d, open(sys.argv[1], "w"))
+PY
+start=$(date +%s)
+if GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/big-suffix.json" timeout 10 python3 "$T/check.py" >/dev/null 2>&1; then
+  pass "a 65,536-character person body of 'a.' is read in $(( $(date +%s) - start )) s"
+else
+  fail "a 65,536-character person body of 'a.' is read in under 10 s" "exit $? after $(( $(date +%s) - start )) s"
 fi
 
 [ "$fails" -eq 0 ] && echo "all pr-sections tests pass" || echo "$fails pr-sections test(s) failed"
