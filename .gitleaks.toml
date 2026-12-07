@@ -11,7 +11,7 @@ description = "Paths where a key-shaped string is expected and is not a secret"
 # generic-api-key hit was in one of these, and none was a credential:
 #   local.settings.json.sample   sample config shipped for local dev
 #   **/tests/**, **/fixtures/**  test data with deliberately fake tokens
-#   infra/*.bicep                listKeys() expressions and Key Vault references
+#   infra/*.bicep(param)         listKeys() expressions, Key Vault refs, public Entra client IDs
 #   **/vendor/**                 vendored third-party source
 #   docs/**.md                   documentation showing the shape of a value
 #
@@ -26,7 +26,7 @@ paths = [
   '''(^|/)vendor/''',
   '''(^|/)node_modules/''',
   '''(^|/)\.venv/''',
-  '''^infra/.*\.bicep$''',
+  '''^infra/.*\.bicep(param)?$''',
   '''^docs/.*\.md$''',
   '''.*\.azurite\.ts$''',
   # scanner/app/data/attack_corpus.json is an adversarial-prompt corpus: a
