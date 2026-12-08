@@ -808,6 +808,8 @@ jobs:
           # a non-GUID high-entropy value, or an AWS key still fires.
           [[allowlists]]
           description = "bicepparam apiAudience public Entra client IDs"
+          paths = ['''\.bicepparam$''']
+          condition = "AND"
           regexTarget = "line"
           regexes = [
             '''^\s*apiAudience:\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
@@ -1039,6 +1041,8 @@ jobs:
           # a non-GUID high-entropy value, or an AWS key still fires.
           [[allowlists]]
           description = "bicepparam apiAudience public Entra client IDs"
+          paths = ['''\.bicepparam$''']
+          condition = "AND"
           regexTarget = "line"
           regexes = [
             '''^\s*apiAudience:\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',

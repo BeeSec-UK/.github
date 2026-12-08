@@ -156,7 +156,7 @@ STEP = {
     'gate': {
         'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': 'aad3e3743cce7439d3f498fb57610d944429f643b1cb850383cb8b0b68e282c3',
-        'Secret scan (gitleaks)': '0a796776d6a392d32435722693d12e5febef69823baf5c8f900c601c7dcf8bf3',
+        'Secret scan (gitleaks)': 'b201810758cecb39d4a5cee0a9e392f610aa039ddb930e0082d563b05d77a445',
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
         'Set up Python': 'c837a3ce54efcf86bd3476183de8806df25cfe735d21595fdc7f20ec78ff5767',
         'Install API dependencies': '2116edbdee5f108012b0d630a19f4afeecf71f30babb971cce2d032d503249fb',

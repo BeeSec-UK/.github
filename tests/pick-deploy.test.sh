@@ -53,7 +53,7 @@ PICK_STEP = [
     ('scope', '81a9dd6e550a88d10ed9ba5d9728be3e4c2b16d071fc16b53d9e017c0f5ddf63'),
     ('Reclaim the workspace from a root-owned build', '68857b5e4ee82a2940665dd3ce6df1c9e18f31a3589fea19bbd1121df2a17c8e'),
     ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'e908cd48bf49a9c692739d8de03e4e11f9d465b3adb23f997a7c427c12315717'),
-    ('Secret scan (gitleaks), because the gate is skipped', 'ffcae97faeb1ae4b3a91c2bd85b48242dd4091ace5597e808d824b42d640abff'),
+    ('Secret scan (gitleaks), because the gate is skipped', 'ba3ab1192ebfa6be4c62e2452e1cb600bb887207f64cc866ea31457e26b64b9f'),
 ]
 # Every input pick or a deploy job's if: reads, as defined minus its description.
 PICK_INPUTS = {
