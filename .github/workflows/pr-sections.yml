@@ -44,40 +44,223 @@ jobs:
       - name: What it does, Try it on dev and the Claude test prompt
         shell: python3 {0}
         run: |
-          import json, os, re, sys
+          import html, json, os, re, sys, unicodedata
           event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
           pr = event["pull_request"]
-          body = pr.get("body") or ""
-          body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+          raw = pr.get("body") or ""
+
+          # A body says it carries a Claude test prompt if the phrase is in it
+          # in any markup, not only under a '##' heading (#59). It is looked for
+          # in the raw body and in six tidied copies: comments and one-line
+          # tags stripped, comments and tags over lines stripped, or comments
+          # only, each decoded before and after. This is a best-effort tripwire: it
+          # does not catch lookalike letters from another script or the phrase
+          # drawn in an image, and the review alerts quoting nothing from a
+          # bot's body (#56, GH-fix-56.3) is the boundary.
+          IGNORABLE = [(0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+                       (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0000, 0xE0FFF)]
+          def dropped(c):
+              o = ord(c)
+              return unicodedata.category(c) in ("Cf", "Mn", "Me") or any(a <= o <= b for a, b in IGNORABLE)
+          def tidy(t):
+              # No '[' inside the text, so a body of unmatched '[' is read in
+              # linear time rather than quadratic (#62 security pass F2).
+              t = re.sub(r"!?\[([^\[\]\n]*)\]\([^()\n]*\)", r"\1", t)
+              t = re.sub(r"!?\[([^\[\]\n]*)\]\[[^\[\]\n]*\]", r"\1", t)
+              t = re.sub(r"[*_`~\\]", "", t)
+              t = "".join(c for c in unicodedata.normalize("NFKD", t) if not dropped(c))
+              return re.sub(r"\s+", " ", t).casefold()
+          def kept(t):
+              # The raw index of each character uncomment(t) keeps, so a place
+              # found in the stripped body can be found in the raw one.
+              out, i = [], 0
+              while True:
+                  j = t.find("<!--", i)
+                  k = t.find("-->", j + 2) if j >= 0 else -1
+                  if k < 0:
+                      out.extend(range(i, len(t)))
+                      return out
+                  out.extend(range(i, j))
+                  i = k + 3
+          def uncomment(t):
+              # A scan rather than a regex, so many unclosed '<!--' cost
+              # linear time. An unclosed comment is left as text. The close is
+              # looked for from just after '<!', so '<!-->' and '<!--->' are
+              # whole empty comments, as GitHub reads them (#62 review, F2).
+              out, i = [], 0
+              while True:
+                  j = t.find("<!--", i)
+                  k = t.find("-->", j + 2) if j >= 0 else -1
+                  if k < 0:
+                      out.append(t[i:])
+                      return "".join(out)
+                  out.append(t[i:j])
+                  i = k + 3
+          # Only tag-shaped text on one line is a tag. A stray '<' in release
+          # notes, such as 'node < 18', is text, and must not swallow what
+          # follows up to the next '>' (#62 review).
+          def strip(t):
+              return re.sub(r"</?[A-Za-z][^<>\n]*>", "", uncomment(t))
+          # A renderer also reads a tag split over lines, such as '<span' then
+          # '>' on the next line, so one more copy strips tags across lines.
+          # It stops at the next '<', so a stray one cannot swallow a later
+          # tag's text, and it is linear (#62 security re-read).
+          def strip_wide(t):
+              return re.sub(r"</?[A-Za-z][^<>]*>", "", uncomment(t))
+          def says_prompt(t):
+              u = html.unescape
+              copies = (t,
+                        tidy(u(strip(t))), tidy(strip(u(t))),
+                        tidy(u(strip_wide(t))), tidy(strip_wide(u(t))),
+                        tidy(u(uncomment(t))), tidy(uncomment(u(t))))
+              # Punctuation between the words reads as the phrase too, such as
+              # 'Claude-test-prompt' (#62 security pass).
+              return any(re.search(r"claude[\s\W_]*test[\s\W_]*prompt", c, re.I) for c in copies)
+          body = uncomment(raw)
+
           # Dependabot writes release notes, not these sections (#56). It is
-          # skipped only when the author is the real Dependabot app, on its own
-          # branch, the run was triggered by Dependabot itself, so a person's
-          # push, edit or reopen gets the full check, and the body has no
-          # Claude test prompt heading, which then gets the full check too.
+          # skipped only when the author and the sender are both the real
+          # Dependabot app, by login, id and type, on its own branch, so a
+          # person's push, edit or reopen gets the full check, and the body
+          # does not say it carries a Claude test prompt, which then gets the
+          # full check too.
           user, sender = pr.get("user") or {}, event.get("sender") or {}
-          if (user.get("login") == "dependabot[bot]" and user.get("id") == 49699333
-                  and user.get("type") == "Bot"
+          def dependabot(a):
+              return a.get("login") == "dependabot[bot]" and a.get("id") == 49699333 and a.get("type") == "Bot"
+          if (dependabot(user) and dependabot(sender)
                   and str((pr.get("head") or {}).get("ref") or "").startswith("dependabot/")
-                  and sender.get("login") == "dependabot[bot]"
-                  and not re.search(r"^##[ \t]+Claude test prompt[ \t]*$", body, re.I | re.M)):
+                  and not says_prompt(raw)):
               print("::notice title=PR description::A Dependabot pull request, so the sections are not required.")
               sys.exit(0)
-          def section(name):
-              m = re.search(r"^##[ \t]+" + re.escape(name) + r"[ \t]*$(.*?)(?=^##[ \t]|\Z)", body, re.I | re.M | re.S)
+          def section(name, text=None):
+              m = re.search(r"^##[ \t]+" + re.escape(name) + r"[ \t]*$(.*?)(?=^##[ \t]|\Z)", body if text is None else text, re.I | re.M | re.S)
+              return m.group(1).strip() if m else ""
+          def fenced(text):
+              m = re.search(r"^```[^\n]*\n(.*?)^```", section("Claude test prompt", text), re.M | re.S)
               return m.group(1).strip() if m else ""
           errors = [f"'## {n}' is empty. Review alerts go to the author until it is filled in."
                     for n in ("What it does", "Try it on dev") if not section(n)]
-          m = re.search(r"^```[^\n]*\n(.*?)^```", section("Claude test prompt"), re.M | re.S)
-          prompt = m.group(1).strip() if m else ""
+          prompt = fenced(body)
+          # Hosts are read over the fenced prompt plus the whole raw body,
+          # so no heading trick can move the read past a hidden fence (#62
+          # review, F18). This means any non-dev host anywhere in the body
+          # is refused, which is acceptable for a tripwire. The start
+          # finders below still decide where the credential check reads.
+          def first_line(t):
+              # Per paragraph, not per pair of lines, so a setext heading whose
+              # text runs over three or more lines is found (#62 review, F14).
+              ls, pos = t.splitlines(keepends=True), 0
+              para_start, para = 0, []
+              for l in ls:
+                  if l.strip():
+                      if not para:
+                          para_start = pos
+                      para.append(l)
+                  else:
+                      if para and says_prompt("".join(para)):
+                          return para_start
+                      para = []
+                  pos += len(l)
+              if para and says_prompt("".join(para)):
+                  return para_start
+              return None
+          first = re.search(r"claude[\s\W_]*test[\s\W_]*prompt", raw, re.I)
+          head = re.search(r"^##[ \t]+Claude test prompt[ \t]*$", body, re.I | re.M)
+          raw_line, body_line = first_line(raw), first_line(body)
+          starts = (([first.start()] if first else []) + ([kept(raw)[head.start()]] if head else [])
+                    + ([raw_line] if raw_line is not None else [])
+                    + ([kept(raw)[body_line]] if body_line is not None and body_line < len(body) else []))
+          seen = prompt + "\n" + (raw[min(starts):] if starts else raw)
           placeholders = re.findall(r"<(?:role|PR URL|dev URL|step|result|dev host[^>]*|for example[^>]*|refused[^>]*)>", prompt)
           if not prompt:
               errors.append("'## Claude test prompt' has no fenced prompt.")
           elif placeholders:
-              errors.append(f"The Claude test prompt still has {len(placeholders)} template placeholder(s), such as {placeholders[0]}.")
+              errors.append(f"The Claude test prompt still has {len(placeholders)} template placeholder(s), such as {' '.join(placeholders[0].split())}.")
           # Only the dev environment and GitHub may be named. A prod host, or a
           # host whose environment cannot be told, is refused.
-          hosts = set(re.findall(r"https?://([a-z0-9.-]+)", prompt, re.I))
-          hosts |= set(re.findall(r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:beesec\.co\.uk|azurewebsites\.net|azurestaticapps\.net|azure-api\.net))\b", prompt, re.I))
+          # Every authority is read: after a scheme, after a bare '//', and
+          # after two slashes or backslashes in any mix, which browsers treat
+          # alike. One holding '@', a backslash, '%' or a control character, or
+          # anything but a plain host and port, is refused (#62 review, F6).
+          hosts, odd = set(), set()
+          # 'https:' with one slash or none still names a host (#62 review, F9).
+          # A tab or line break among the slashes is dropped by browsers, so it
+          # is read through, and a scheme with nothing read after it is refused
+          # rather than skipped (#62 review, F10).
+          # A tab or line break inside the scheme is dropped too, so 'ht<TAB>tps:'
+          # is 'https:' (#62 review, F12). A bare run of slashes is read whole,
+          # as the scheme run is, so a third slash or a tab or line break among
+          # them cannot leave an empty capture before the host (#62 review,
+          # F11). A bare '//' with nothing read after it, such as a '// note'
+          # comment in code, is still skipped. A line in code that ends in '//'
+          # reads the next line's first word as a host, and fails closed.
+          ws = r"[\t\r\n]*"
+          scheme = "h" + ws + "t" + ws + "t" + ws + "p" + "(?:" + ws + "s)?" + ws + ":"
+          # CommonMark backslash escapes hide a colon or dot from the literal
+          # regex. Removing the backslash before ASCII punctuation recovers the
+          # rendered text (#62 review, F17).
+          def unesc_bslash(s):
+              return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", s)
+          # The host read covers the whole raw body, so any non-dev host
+          # anywhere in the description is refused. This is acceptable for a
+          # tripwire (#62 review, F18).
+          host_text = prompt + "\n" + raw
+          # An entity-encoded colon, slash or other character in the scheme
+          # hides the authority from the literal regex. Reading the decoded
+          # text catches these (#62 review, F16).
+          auth_pat = re.compile(r"(?:(" + scheme + r")[\\/\t\r\n]*|[\\/][\t\r\n]*[\\/][\\/\t\r\n]*)([^\s/\\?#]*)", re.I)
+          # A GFM www. autolink renders as a link even without a scheme, so
+          # 'www.example.com' is also read as an authority (#62 review, F19).
+          www_pat = re.compile(r"(?<![a-z0-9.-])www\.[^\s<>/\\?#]+", re.I)
+          def read_authorities(text):
+              for m in auth_pat.finditer(text):
+                  a = m.group(2).rstrip(".,;!)]}>'\"`")
+                  if not a:
+                      if m.group(1):
+                          odd.add(re.sub(r"\s", "", m.group(1)).lower() + "?")
+                      continue
+                  h = re.sub(r":[0-9]*$", "", a)
+                  if re.search(r"[@\\%\x00-\x1f\x7f]", a) or not re.fullmatch(r"[a-z0-9.-]+", h, re.I):
+                      odd.add(re.sub(r"[^a-z0-9.-]", "?", a.lower()))
+                  else:
+                      hosts.add(h)
+              for m in www_pat.finditer(text):
+                  a = m.group().rstrip(".,;!?:*_~)]}>'\"`")
+                  h = re.sub(r":[0-9]*$", "", a)
+                  if re.search(r"[@\\%\x00-\x1f\x7f]", a) or not re.fullmatch(r"[a-z0-9.-]+", h, re.I):
+                      odd.add(re.sub(r"[^a-z0-9.-]", "?", a.lower()))
+                  else:
+                      hosts.add(h)
+          for text in (host_text, html.unescape(host_text), unesc_bslash(html.unescape(host_text))):
+              read_authorities(text)
+          # A bare BeeSec or Azure host with no scheme is found by suffix.
+          # The scan is linear: find candidate runs of host characters, then
+          # find every suffix match inside each run (#62 review, W1). Leading
+          # dots and trailing hyphens are stripped so that '...honeycomb' and
+          # 'prod-app.beesec.co.uk-' are still read (round nine).
+          host_run = re.compile(r"[a-z0-9.-]+", re.I)
+          suffix_end = re.compile(r"\.(?:beesec\.co\.uk|azurewebsites\.net|azurestaticapps\.net|azure-api\.net)(?![a-z0-9])", re.I)
+          def suffix_hosts(text):
+              for m in host_run.finditer(text):
+                  w = m.group().strip(".-")
+                  if not w:
+                      continue
+                  low = w.lower()
+                  for sm in suffix_end.finditer(low):
+                      h = w[:sm.end()]
+                      if h:
+                          hosts.add(h)
+          suffix_hosts(host_text)
+          # A dot entity, a zero-width character or an ideographic full stop
+          # hides a bare BeeSec or Azure host from the suffix regex. A
+          # decoded, normalised copy catches these (#62 review, F15).
+          def norm_dots(s):
+              s = html.unescape(s)
+              s = unicodedata.normalize("NFKC", s)
+              s = "".join(c for c in s if not dropped(c))
+              return s.replace("。", ".").replace("．", ".").replace("｡", ".")
+          suffix_hosts(norm_dots(host_text))
+          suffix_hosts(unesc_bslash(norm_dots(host_text)))
           def dev(h):
               h = h.lower().rstrip(".")
               if "prod" in h:
@@ -88,9 +271,9 @@ jobs:
                   return True
               first = h.split(".")[0]
               return h.endswith(".azurewebsites.net") and (first.endswith("-dev") or "-dev-" in first)
-          bad = sorted(h for h in hosts if not dev(h))
+          bad = sorted({h for h in hosts if not dev(h)} | odd)
           if bad:
-              errors.append("The Claude test prompt names a host that is not dev: " + ", ".join(bad) + ". Use the app's -dev.beesec.co.uk host.")
+              errors.append("The description names a host that is not dev: " + ", ".join(bad) + ". Use the app's -dev.beesec.co.uk host.")
           secret = [
               r"(?i)\b(password|passwd|pwd|secret|client[_-]?secret|api[_-]?key|token)\s*[:=]\s*[\"']?[^\s\"']{6,}",
               r"(?i)\bbearer\s+[a-z0-9._~+/-]{12,}",
@@ -101,8 +284,11 @@ jobs:
               r"(?i)\b(AccountKey|SharedAccessKey|SharedAccessSignature)=",
               r"(?i)[?&](sig|code)=[A-Za-z0-9%._-]{16,}",
           ]
-          if any(re.search(x, prompt) for x in secret):
-              errors.append("The Claude test prompt holds something credential-shaped. Remove it: the reviewer signs in themselves.")
+          # A credential has no place anywhere in a PR body, so the whole raw
+          # body is read for one, whatever its headings do (#62 review round
+          # four, honeycomb-11).
+          if any(re.search(x, seen) or re.search(x, raw) for x in secret):
+              errors.append("The description holds something credential-shaped. Remove it: the reviewer signs in themselves.")
           for e in errors:
               print(f"::error title=PR description::{e}")
           if errors:

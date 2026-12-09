@@ -67,7 +67,7 @@ jobs:
     steps:
       # Depth 2 brings both parents of the merge commit a pull_request run
       # checks out, so the PR's changes are HEAD^1..HEAD with no further fetch.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
