@@ -48,11 +48,11 @@ PICK_JOB = '1ed2d06c3ffea775a779131e44638fb1728e0a3476143445f55a8242dffc6968'
 PICK_STEP = [
     ('target', '493d6a3920166462d08ca2cf264b24d08269a00a5d1ee716d4e4f41395b1456e'),
     ('tree', '05514fcb5127645c98ffc41c5177f546f65de9722d90a9b1cb9ca872470dc1fa'),
-    ('status-token', 'e0ffd1947ad766116a0d2ac5e951a9a67d4250ac496ae4c73ac406e31db71443'),
+    ('status-token', '2c9952373298974a7d6cafcffd18bdb0a0de05e20abcc21911e482d54362f5d9'),
     ('pick', 'ea485f7e9aeaf4a02ce7dd2d4dcf4beaa7950c88c8627a6726902a3f7a04a0a7'),
     ('scope', '81a9dd6e550a88d10ed9ba5d9728be3e4c2b16d071fc16b53d9e017c0f5ddf63'),
     ('Reclaim the workspace from a root-owned build', '68857b5e4ee82a2940665dd3ce6df1c9e18f31a3589fea19bbd1121df2a17c8e'),
-    ('actions/checkout@11d5960a326750d5838078e36cf38b85af677262', '6676d5d3cfa20188a57a0d302610917fbedf78adaa0a7640eaaaf67019568b32'),
+    ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'e908cd48bf49a9c692739d8de03e4e11f9d465b3adb23f997a7c427c12315717'),
     ('Secret scan (gitleaks), because the gate is skipped', '3ce3c9ddf539b17f9e200567f78db23aa62bcd084fb2361293dfe8c22742d8ee'),
 ]
 # Every input pick or a deploy job's if: reads, as defined minus its description.
