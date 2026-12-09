@@ -803,16 +803,18 @@ jobs:
           #
           # .bicepparam files carry apiAudience values that are public Entra
           # application client IDs (bare GUIDs). These trip the generic-api-key
-          # entropy rule. The line regex is anchored to the exact bicepparam
-          # assignment shape, so a real secret on a differently shaped line,
-          # a non-GUID high-entropy value, or an AWS key still fires.
+          # entropy rule. The line regex accepts both the Bicep object property
+          # form (apiAudience: '<guid>') and the top-level .bicepparam assignment
+          # form (param apiAudience = '<guid>'). It is anchored to the exact
+          # shapes, so a real secret on a differently shaped line, a non-GUID
+          # high-entropy value, or an AWS key still fires.
           [[allowlists]]
           description = "bicepparam apiAudience public Entra client IDs"
           paths = ['''\.bicepparam$''']
           condition = "AND"
           regexTarget = "line"
           regexes = [
-            '''^\s*apiAudience:\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
+            '''^\s*(param\s+apiAudience\s*=|apiAudience:)\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
           ]
           GITLEAKS_TOML
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
@@ -1036,16 +1038,18 @@ jobs:
           #
           # .bicepparam files carry apiAudience values that are public Entra
           # application client IDs (bare GUIDs). These trip the generic-api-key
-          # entropy rule. The line regex is anchored to the exact bicepparam
-          # assignment shape, so a real secret on a differently shaped line,
-          # a non-GUID high-entropy value, or an AWS key still fires.
+          # entropy rule. The line regex accepts both the Bicep object property
+          # form (apiAudience: '<guid>') and the top-level .bicepparam assignment
+          # form (param apiAudience = '<guid>'). It is anchored to the exact
+          # shapes, so a real secret on a differently shaped line, a non-GUID
+          # high-entropy value, or an AWS key still fires.
           [[allowlists]]
           description = "bicepparam apiAudience public Entra client IDs"
           paths = ['''\.bicepparam$''']
           condition = "AND"
           regexTarget = "line"
           regexes = [
-            '''^\s*apiAudience:\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
+            '''^\s*(param\s+apiAudience\s*=|apiAudience:)\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
           ]
           GITLEAKS_TOML
           # Scan the checked-out tree. `git` mode would rescan full history on
