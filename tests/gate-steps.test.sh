@@ -86,7 +86,7 @@ for j in ("gate", "gate_web"):
     #    nor on the job. The security steps use it during shadow (decision C),
     #    with the exact expression below, and only in gate.
     SHADOW_COE = "${{ !inputs.security_enforce }}"
-    SHADOW_STEPS = {"Secret scan of the PR's commits (gitleaks)", "Client-data scrub", "IaC policy, the factory version the caller deploys", "IaC policy (factory plan, app-stack-v1.8.3)", "IaC policy (factory plan, app-stack-v1.8.4)", "IaC policy (factory plan, app-stack-v1.10.1)", "IaC policy (factory plan, app-stack-v1.12.3)", "IaC policy (factory plan, app-stack-v1.13.0)"}
+    SHADOW_STEPS = {"Secret scan of the PR's commits (gitleaks)", "Client-data scrub", "Dependencies and licences (OSV-Scanner)", "IaC policy, the factory version the caller deploys", "IaC policy (factory plan, app-stack-v1.8.3)", "IaC policy (factory plan, app-stack-v1.8.4)", "IaC policy (factory plan, app-stack-v1.10.1)", "IaC policy (factory plan, app-stack-v1.12.3)", "IaC policy (factory plan, app-stack-v1.13.0)"}
     for s in steps:
         n = label(s)
         coe = s.get("continue-on-error")
@@ -135,6 +135,7 @@ BEFORE = {
         ('Secret scan (gitleaks)', None),
         ("Secret scan of the PR's commits (gitleaks)", "inputs.security_checks && github.event_name == 'pull_request'"),
         ('Client-data scrub', 'inputs.security_checks'),
+        ('Dependencies and licences (OSV-Scanner)', 'inputs.security_checks'),
         ('IaC policy, the factory version the caller deploys', "inputs.security_checks && inputs.iac_params_file != '' && github.event_name == 'pull_request' && github.base_ref == 'main' && needs.pick.outputs.infra == 'true'"),
         ('IaC policy (factory plan, app-stack-v1.8.3)', "steps.iac_version.outputs.tag == 'app-stack-v1.8.3'"),
         ('IaC policy (factory plan, app-stack-v1.8.4)', "steps.iac_version.outputs.tag == 'app-stack-v1.8.4'"),
@@ -175,6 +176,7 @@ STEP = {
         'Secret scan (gitleaks)': 'b576e4ec46470c0a4c62b46b372613f0f2cae0dae671ae5e38e03a71f345b00a',
         "Secret scan of the PR's commits (gitleaks)": '2a0178fe0abe246a4485f28eb3006c70430e96614b8126acaea924696d3b434e',
         'Client-data scrub': '3df8ee6ffcc6905f056ca6288b1ce65fd5b8f8d8553c77bf8b01abebe69f6087',
+        'Dependencies and licences (OSV-Scanner)': '3bd6344d06be9c98b19c25655fdfb2d660a43778c9c4a90563520ec5e939f2e6',
         'IaC policy, the factory version the caller deploys': 'e74050e351755f6c1f34ffcea2616bb5beae425586a5aa692f9e0132da244352',
         'IaC policy (factory plan, app-stack-v1.8.3)': '31594a99a6e247011b57557efde9a6910ef3d433bf163d7d85871e1a94078d66',
         'IaC policy (factory plan, app-stack-v1.8.4)': '1d164f2eed893eb5d979081eea8cc4d794b91c88d29436826eac5ef5db0b506b',
