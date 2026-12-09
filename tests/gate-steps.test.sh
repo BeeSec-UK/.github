@@ -83,9 +83,17 @@ for j in ("gate", "gate_web"):
     for n in KEEP[j]:
         check(f"{j}: {n} appears once after ready", seen.get(n, 0) == 1, f"seen {seen.get(n, 0)} times")
     # 4. A red suite still fails the job: no continue-on-error on any step,
-    #    nor on the job.
+    #    nor on the job. The security steps use it during shadow (decision C),
+    #    with the exact expression below, and only in gate.
+    SHADOW_COE = "${{ !inputs.security_enforce }}"
+    SHADOW_STEPS = {"Secret scan of the PR's commits (gitleaks)", "Client-data scrub", "Dependencies and licences (OSV-Scanner)"}
     for s in steps:
-        check(f"{j}: {label(s)} has no continue-on-error", "continue-on-error" not in s, repr(s.get("continue-on-error")))
+        n = label(s)
+        coe = s.get("continue-on-error")
+        if j == "gate" and n in SHADOW_STEPS:
+            check(f"{j}: {n} has continue-on-error: {SHADOW_COE!r}", coe == SHADOW_COE, repr(coe))
+        else:
+            check(f"{j}: {n} has no continue-on-error", coe is None, repr(coe))
     check(f"{j}: the job has no continue-on-error", "continue-on-error" not in jobs[j], repr(jobs[j].get("continue-on-error")))
 
 # --- #74: pin the rest of the gate. Every value below is main's at the time
@@ -125,6 +133,9 @@ BEFORE = {
         ('Reclaim the workspace from a root-owned build', None),
         ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', None),
         ('Secret scan (gitleaks)', None),
+        ("Secret scan of the PR's commits (gitleaks)", "inputs.security_checks && github.event_name == 'pull_request'"),
+        ('Client-data scrub', 'inputs.security_checks'),
+        ('Dependencies and licences (OSV-Scanner)', 'inputs.security_checks'),
         ('Install system packages', "inputs.apt_packages != '' && (needs.pick.outputs.api == 'true' || inputs.extra_gate_script != '')"),
         ('Set up Python', "needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''"),
         ('Install API dependencies', "needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''"),
@@ -157,6 +168,9 @@ STEP = {
         'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': 'aad3e3743cce7439d3f498fb57610d944429f643b1cb850383cb8b0b68e282c3',
         'Secret scan (gitleaks)': '9b4fbc661e6ec471a4a0988b347816a5b873753732f38c144b63733d9b2ae6f9',
+        "Secret scan of the PR's commits (gitleaks)": '2a0178fe0abe246a4485f28eb3006c70430e96614b8126acaea924696d3b434e',
+        'Client-data scrub': '0d8ec91351ae7dc4fd41e58877847448de40decb36c79d7e59920b62d184dc6e',
+        'Dependencies and licences (OSV-Scanner)': '3bd6344d06be9c98b19c25655fdfb2d660a43778c9c4a90563520ec5e939f2e6',
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
         'Set up Python': 'c837a3ce54efcf86bd3476183de8806df25cfe735d21595fdc7f20ec78ff5767',
         'Install API dependencies': '2116edbdee5f108012b0d630a19f4afeecf71f30babb971cce2d032d503249fb',
@@ -231,6 +245,8 @@ INPUTS = {
     'ref': {'type': 'string', 'default': ''},
     'requirements_path': {'type': 'string', 'default': 'api/requirements.txt'},
     'run_vitest': {'type': 'boolean', 'default': True},
+    'security_checks': {'type': 'boolean', 'default': False},
+    'security_enforce': {'type': 'boolean', 'default': False},
     'typecheck_command': {'type': 'string', 'default': 'npx tsc -b'},
     'vitest_command': {'type': 'string', 'default': 'npx vitest run'},
 }
@@ -280,6 +296,8 @@ def save(wf, probe, target):
 
 PYTEST, VITEST, GATES, SCAN = ("Backend tests (pytest)", "Frontend tests (vitest)",
                                "Repo-specific gates", "Secret scan (gitleaks)")
+SCRUB = "Client-data scrub"
+SCAN_PR = "Secret scan of the PR's commits (gitleaks)"
 
 # The control: no change.
 save(load(), "control", "")
@@ -345,6 +363,18 @@ wf = load(); default(wf, "run_vitest", False)
 save(wf, "input-run-vitest", "input run_vitest is as pinned")
 wf = load(); default(wf, "vitest_command", "true")
 save(wf, "input-vitest-command", "input vitest_command is as pinned")
+# #35. The scrub's shadow guard removed.
+wf = load(); del step(wf, "gate", SCRUB)["continue-on-error"]
+save(wf, "scrub-no-coe", f"gate: {SCRUB} changed")
+# #35. The scrub's if: widened.
+wf = load(); step(wf, "gate", SCRUB)["if"] = "true"
+save(wf, "scrub-if-true", f"gate: {SCRUB} has the exact if:")
+# #36. The PR gitleaks step's shadow guard removed.
+wf = load(); del step(wf, "gate", SCAN_PR)["continue-on-error"]
+save(wf, "scan-pr-no-coe", f"gate: {SCAN_PR} changed")
+# #35. security_checks defaults to on.
+wf = load(); default(wf, "security_checks", True)
+save(wf, "input-security-checks", "input security_checks is as pinned")
 targets.close()
 PY
 
@@ -366,7 +396,7 @@ if [ -f "$T/targets" ]; then
       echo "FAIL  self-test: probe $probe is not refused on '$target'"; fails=$((fails + 1))
     fi
   done < "$T/targets"
-  [ "$(grep -c . "$T/targets")" -eq 20 ] || { echo "FAIL  self-test: expected the control and 19 probes"; fails=$((fails + 1)); }
+  [ "$(grep -c . "$T/targets")" -eq 24 ] || { echo "FAIL  self-test: expected the control and 23 probes"; fails=$((fails + 1)); }
 fi
 
 echo
