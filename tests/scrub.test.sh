@@ -272,9 +272,14 @@ printf '#!/bin/sh\nfor a; do [ "$a" = -U0 ] || [ "$a" = grep ] && exit 128; done
 out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git rev-parse HEAD)" BEFORE="$BASE" SHA="$(git rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
 [ "$rc" = 1 ] && pass "a failing git diff fails the step" || fail "a failing git diff fails the step" "rc=$rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
 says "the failure says the content was not read" "content was not read"
+# Tree mode: a failing python3 (content check) fails the step. The stub makes
+# python3 exit 1 when it sees the heredoc stdin, so the content half fails.
+printf '#!/bin/sh\n[ -t 0 ] && exec %s "$@"\nexit 1\n' "$(command -v python3)" > "$T/python3"; chmod +x "$T/python3"
+mkrepo pyfail; printf 'new\n' > "$R/notes.md"; commit
 out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=workflow_dispatch BASE="" HEAD_SHA="" BEFORE="" SHA="$(git rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
-[ "$rc" = 1 ] && pass "a failing git grep fails the step" || fail "a failing git grep fails the step" "rc=$rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
-rm -f "$T/git"
+[ "$rc" = 1 ] && pass "a failing python3 fails the step" || fail "a failing python3 fails the step" "rc=$rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+says "the failure says the content was not read" "content was not read"
+rm -f "$T/python3" "$T/git"
 
 # A failure listing the names stops the step too. Paths only mode, a push with
 # no before, has nothing after the path half to fail instead.
@@ -331,16 +336,36 @@ run "an uppercased name matches its lowercased hash" 1 pull_request "$BASE" "$P"
 # The hashes are hex strings, never the plaintext, so an env dump shows no names.
 silent "the patterns variable holds no plaintext name" "acme"
 
+# No-newline-at-end-of-file: the "\ No newline" marker must not eat an added line.
+mkrepo noeol; printf 'hello' > "$R/notes.md"; commit  # no trailing newline
+printf 'acme-widgets\n' > "$R/notes.md"; commit
+run "a hit after a no-newline marker is still caught" 1 pull_request "$BASE" "$P"
+says "it reports the right line" "notes.md:1"
+
+# Binary file in the diff: a PR adding a non-UTF-8 file must not crash the step.
+mkrepo binary; printf '\xff\xfe\x00\x01' > "$R/image.bin"; commit
+run "a binary file does not crash the step" 0 pull_request "$BASE" "$P"
+
+# Symlink in tree mode: a committed symlink is skipped, not followed.
+mkrepo symlink; ln -s /etc/hostname "$R/link.md"; printf 'acme-widgets\n' > "$R/real.md"; commit
+run "a symlink in tree mode is skipped" 1 "" "" "$P"
+says "it reports the real file" "real.md:1"
+silent "it does not follow the symlink" "link.md"
+
 # --- helper script --------------------------------------------------------
 
 if [ -f "$HERE/../scripts/scrub-hash-patterns.sh" ]; then
   HELPER="$HERE/../scripts/scrub-hash-patterns.sh"
   expected=$(hash_pattern "test-client")
-  got=$(printf 'test-client\n' | bash "$HELPER" "$KEY")
+  got=$(printf 'test-client\n' | CLIENT_SCRUB_KEY="$KEY" bash "$HELPER")
   [ "$got" = "$expected" ] \
     && pass "the helper script produces the correct hash" \
     || fail "the helper script produces the correct hash" "want $expected, got $got"
-  multi=$(printf 'acme-widgets\nglobex.example\n' | bash "$HELPER" "$KEY")
+  long_out=$(printf 'one two three four five six\n' | CLIENT_SCRUB_KEY="$KEY" bash "$HELPER" 2>&1); long_rc=$?
+  [ "$long_rc" != 0 ] \
+    && pass "the helper refuses a name longer than 5 tokens" \
+    || fail "the helper refuses a name longer than 5 tokens" "rc=$long_rc"
+  multi=$(printf 'acme-widgets\nglobex.example\n' | CLIENT_SCRUB_KEY="$KEY" bash "$HELPER")
   line1=$(printf '%s\n' "$multi" | head -1)
   line2=$(printf '%s\n' "$multi" | tail -1)
   [ "$line1" = "$(hash_pattern acme-widgets)" ] && [ "$line2" = "$(hash_pattern globex.example)" ] \

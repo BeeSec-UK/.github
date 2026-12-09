@@ -55,7 +55,7 @@ PICK_STEP = [
     ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'e908cd48bf49a9c692739d8de03e4e11f9d465b3adb23f997a7c427c12315717'),
     ('Secret scan (gitleaks), because the gate is skipped', 'db1eca49938c11a4d5aafc4bef2ca7b15f92ae461ddbc867e484681841b76918'),
     ('gitleaks_pr', '8d4c8ae550599726ba437106decff3f17d068e75fb28442e7d5ec90b3d827ab4'),
-    ('scrub', '3e0fc21ece20de82c4b947dfaa6d7e92bf904ce7a897343f897bb9a90735c140'),
+    ('scrub', 'eb5e6534e858ede96b8e1c8ca98cb2c7c998dc05ae180cd55b209dae216c23ec'),
 ]
 # Every input pick or a deploy job's if: reads, as defined minus its description.
 PICK_INPUTS = {

@@ -949,8 +949,14 @@ jobs:
           HMAC_KEY: ${{ secrets.CLIENT_SCRUB_KEY }}
         run: |
           set -euo pipefail
+          # The path shape `beesec pr` refuses, copied verbatim from
+          # claude-project-setup bin/beesec. That repository is private, so CI
+          # cannot read it: tests/scrub.test.sh compares the two on a machine
+          # that has the CLI and skips the comparison in CI.
           PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md|(^|/)\.env(\..+)?$'
           list=$(mktemp -p "$RUNNER_TEMP"); raw=$(mktemp -p "$RUNNER_TEMP"); out=$(mktemp -p "$RUNNER_TEMP"); trap 'rm -f "$list" "$raw" "$out"' EXIT
+          # One hash per line. CR and surrounding blanks are stripped, and a
+          # blank line is dropped.
           printf '%s\n' "${PATTERNS:-}" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > "$list" || true
           git() { command git -c core.quotePath=false "$@"; }
           hits=0
@@ -1052,7 +1058,7 @@ jobs:
                           return True
               return False
           fn = None; ln = 0; remold = 0; remnew = 0
-          with open(sys.argv[2]) as f:
+          with open(sys.argv[2], errors="replace") as f:
               for raw in f:
                   raw = raw.rstrip("\n")
                   if remold > 0 or remnew > 0:
@@ -1063,6 +1069,8 @@ jobs:
                           ln += 1; remnew -= 1
                       elif c == "-":
                           remold -= 1
+                      elif c == "\\":
+                          pass
                       else:
                           ln += 1; remold -= 1; remnew -= 1
                       continue
@@ -1114,6 +1122,8 @@ jobs:
           for fb in files:
               fn = fb.decode(errors="replace")
               if not fn or fn.isspace():
+                  continue
+              if os.path.islink(fn) or not os.path.isfile(fn):
                   continue
               try:
                   with open(fn, errors="replace") as fh:
@@ -1489,8 +1499,14 @@ jobs:
           HMAC_KEY: ${{ secrets.CLIENT_SCRUB_KEY }}
         run: |
           set -euo pipefail
+          # The path shape `beesec pr` refuses, copied verbatim from
+          # claude-project-setup bin/beesec. That repository is private, so CI
+          # cannot read it: tests/scrub.test.sh compares the two on a machine
+          # that has the CLI and skips the comparison in CI.
           PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md|(^|/)\.env(\..+)?$'
           list=$(mktemp -p "$RUNNER_TEMP"); raw=$(mktemp -p "$RUNNER_TEMP"); out=$(mktemp -p "$RUNNER_TEMP"); trap 'rm -f "$list" "$raw" "$out"' EXIT
+          # One hash per line. CR and surrounding blanks are stripped, and a
+          # blank line is dropped.
           printf '%s\n' "${PATTERNS:-}" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > "$list" || true
           git() { command git -c core.quotePath=false "$@"; }
           hits=0
@@ -1592,7 +1608,7 @@ jobs:
                           return True
               return False
           fn = None; ln = 0; remold = 0; remnew = 0
-          with open(sys.argv[2]) as f:
+          with open(sys.argv[2], errors="replace") as f:
               for raw in f:
                   raw = raw.rstrip("\n")
                   if remold > 0 or remnew > 0:
@@ -1603,6 +1619,8 @@ jobs:
                           ln += 1; remnew -= 1
                       elif c == "-":
                           remold -= 1
+                      elif c == "\\":
+                          pass
                       else:
                           ln += 1; remold -= 1; remnew -= 1
                       continue
@@ -1654,6 +1672,8 @@ jobs:
           for fb in files:
               fn = fb.decode(errors="replace")
               if not fn or fn.isspace():
+                  continue
+              if os.path.islink(fn) or not os.path.isfile(fn):
                   continue
               try:
                   with open(fn, errors="replace") as fh:
