@@ -37,12 +37,13 @@ PICK_OUTPUTS = {
     'tests': '${{ steps.scope.outputs.tests }}',
     'deploy_api': '${{ steps.scope.outputs.deploy_api }}',
     'deploy_web': '${{ steps.scope.outputs.deploy_web }}',
+    'infra': '${{ steps.scope.outputs.infra }}',
     'sha': '${{ github.sha }}',
     'ref_sha': '${{ steps.target.outputs.ref_sha }}',
     'ref_run': "${{ inputs.ref != '' }}",
     'tested_tree': '${{ steps.tree.outputs.tested_tree }}',
 }
-PICK_JOB = '1ed2d06c3ffea775a779131e44638fb1728e0a3476143445f55a8242dffc6968'
+PICK_JOB = '5a43ff38d365da9444af5da305a450372e669133f70b6293d850ed7726cacf82'
 # Every step of pick, in order, by id, else name, else uses, with a
 # sha256 of the whole step minus name, hashed exactly as parsed.
 PICK_STEP = [
@@ -50,7 +51,7 @@ PICK_STEP = [
     ('tree', '05514fcb5127645c98ffc41c5177f546f65de9722d90a9b1cb9ca872470dc1fa'),
     ('status-token', '2c9952373298974a7d6cafcffd18bdb0a0de05e20abcc21911e482d54362f5d9'),
     ('pick', 'ea485f7e9aeaf4a02ce7dd2d4dcf4beaa7950c88c8627a6726902a3f7a04a0a7'),
-    ('scope', '81a9dd6e550a88d10ed9ba5d9728be3e4c2b16d071fc16b53d9e017c0f5ddf63'),
+    ('scope', '17a3106ffaf80fd7144c09a91b58681f805c6752d835ad8b76e4b1bc92b51ef5'),
     ('Reclaim the workspace from a root-owned build', '68857b5e4ee82a2940665dd3ce6df1c9e18f31a3589fea19bbd1121df2a17c8e'),
     ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'e908cd48bf49a9c692739d8de03e4e11f9d465b3adb23f997a7c427c12315717'),
     ('Secret scan (gitleaks), because the gate is skipped', 'db1eca49938c11a4d5aafc4bef2ca7b15f92ae461ddbc867e484681841b76918'),
@@ -62,6 +63,7 @@ PICK_INPUTS = {
     'deploy_api': {'type': 'boolean', 'default': True},
     'deploy_swa': {'type': 'boolean', 'default': True},
     'has_web': {'type': 'boolean', 'default': True},
+    'iac_params_file': {'type': 'string', 'default': ''},
     'parallel_web_gate': {'type': 'boolean', 'default': False},
     'path_gates': {'type': 'boolean', 'default': False},
     'prefer_runner': {'type': 'string', 'default': ''},
