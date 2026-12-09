@@ -55,7 +55,7 @@ chmod +x "$T/bin/curl"
 scope() {
   ( export PATH="$T/bin:$PATH" STUB_CALLS="$T/calls" PATH_GATES=false TRUST=true \
       HAS_WEB=false SWA_PATHS= PARALLEL_WEB=false TOKEN=x REPO=BeeSec-UK/app EVENT=push \
-      SHA=$PUSHED BEFORE= PR_BASE= PR_HEAD= GITHUB_OUTPUT="$T/out"
+      SHA=$PUSHED BEFORE= PR_BASE= PR_HEAD= IAC_PARAMS_FILE= GITHUB_OUTPUT="$T/out"
     for kv in "$@"; do export "${kv?}"; done
     : > "$T/out"; : > "$T/calls"
     bash "$T/scope.sh" > "$T/log" 2>&1
