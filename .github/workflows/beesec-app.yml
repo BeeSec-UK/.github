@@ -320,9 +320,12 @@ on:
       security_checks:
         description: >-
           Run the security checks of docs/security-gate-plan.md as steps in
-          the gate, or in pick when the gate is skipped: today the
-          client-data scrub and the gitleaks scan of a PR's
-          commits. Off by default while their cost is measured.
+          the gate: today the client-data scrub, the gitleaks scan of a
+          PR's commits and the dependency and licence check. When the gate
+          is skipped, the scrub runs in pick instead and the dependency
+          check does not run, because the gate is skipped only when neither
+          half changed or when the same tree already passed it on its PR.
+          Off by default while their cost is measured.
         type: boolean
         default: false
 
@@ -1698,11 +1701,6 @@ jobs:
           else
             echo "client-data scrub: no private-shaped path and no client named, $(wc -l < "$list") pattern(s)"
           fi
-
-      # Only when something is missing. A self-hosted runner keeps its
-      # packages between runs, so on every run after the first this was an
-      # apt-get update for nothing, and on a workstation runner without
-      # passwordless sudo it was the one step that could not run at all.
 
       # Dependencies and licences, check 2 of docs/security-gate-plan.md.
       # OSV-Scanner reads every tracked lockfile against the OSV database
