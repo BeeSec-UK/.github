@@ -213,6 +213,15 @@ on:
         type: boolean
         default: false
 
+      gate_timeout_minutes:
+        description: >-
+          The cap on the gate and gate_web jobs, in minutes. It stays a cap,
+          because a hung job once ran 360 minutes, but a cold self-hosted
+          slot spends most of 15 on setup, so the default is 30
+          (orchestrator#190). A value outside 5 to 60 runs as 30.
+        type: number
+        default: 30
+
       runner:
         description: JSON array of runner labels. The default is the beesec-dev runners, the only ones the org runs since the GitHub spending limit stays at zero (operator, 21 Oct 2026). They carry no self-hosted label, so '["self-hosted","beesec-dev"]' matches nothing.
         type: string
@@ -234,13 +243,13 @@ on:
 
       trust_pr_gate:
         description: >-
-          On a push to main that is the squash merge of a pull request, skip
-          the tests when the pushed commit's TREE is the tree the PR's head
-          already passed the gate on: the same files, byte for byte, so the
-          same tests would give the same answer. A PR merged behind main has
-          a different tree and is tested again. Needs `pull-requests: read`
-          and `checks: read` in the caller's permissions; without them, or on
-          any API failure, the tests run as before. Opt-in per caller.
+          Retired (#80) and ignored: every push to main runs the gate. It
+          let a push skip the gate when the landed PR's head had passed it
+          on the same tree, but nothing the API returns after a PR lands
+          ties that PR's run to the base whose workflow it ran, so the trust
+          could be forged. Kept so that callers passing it do not fail. They
+          may remove it, and the pull-requests: read and checks: read it
+          needed.
         type: boolean
         default: false
 
@@ -295,10 +304,7 @@ on:
           have written. For the same reason the job calling this one grants
           contents: read only: a push run's gate keeps its checkout
           credentials, so a poisoned cache entry would get the GITHUB_TOKEN
-          with whatever that job grants. So a listed repo does not set
-          trust_pr_gate, which needs pull-requests: read and checks: read,
-          and which would also count a ref run's green check, attached to
-          main's head rather than the commit tested.
+          with whatever that job grants.
           A ref run saves no GitHub cache, because it runs in main's cache
           scope, but the branch's code can still read the runner's cache
           token and write main's cache itself. So a job that deploys must
@@ -315,11 +321,11 @@ on:
         description: >-
           Run the security checks of docs/security-gate-plan.md as steps in
           the gate: today the client-data scrub and the Python security
-          lint. When the gate is skipped, the scrub runs in pick instead and
-          the lint does not run, so Python outside both halves' paths, such
-          as scripts/*.py, is linted only when a later push runs the gate,
-          which lints every tracked file. Off by default while their cost is
-          measured.
+          lint. When the gate is skipped, the scrub runs in pick instead
+          and the lint does not run, so Python outside both halves' paths,
+          such as scripts/*.py, is linted only when a later push runs the
+          gate, which lints every tracked file. Off by default while their
+          cost is measured.
         type: boolean
         default: false
 
@@ -382,6 +388,7 @@ jobs:
       sha: ${{ github.sha }}
       ref_sha: ${{ steps.target.outputs.ref_sha }}
       ref_run: ${{ inputs.ref != '' }}
+      tested_tree: ${{ steps.tree.outputs.tested_tree }}
     steps:
       # The commit this run tests, resolved once so every job checks out the
       # same bytes even if the branch moves mid-run. See the `ref` input.
@@ -484,13 +491,39 @@ jobs:
             echo "### Tested \`$REF\` at \`$sha\`"
             echo "This run's check runs attach to \`$SHA\`, the commit it was dispatched on, not to the commit tested."
           } >> "$GITHUB_STEP_SUMMARY"
+      # The tree the gate will test, so the gate jobs can carry it in their
+      # names. On a pull_request github.sha is refs/pull/<n>/merge, not the
+      # head, and the check run is recorded on the head (#48). A failed
+      # lookup names no tree. trust_pr_gate, which matched these names, is
+      # retired (#80), and the names are kept so no caller's checks change.
+      - id: tree
+        env:
+          REF_SHA: ${{ steps.target.outputs.ref_sha }}
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          c=${REF_SHA:-$SHA}
+          tree=""
+          if [[ $c =~ ^[0-9a-f]{40}$ ]]; then
+            tree=$(curl -sS --max-time 20 -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+                     "https://api.github.com/repos/$REPO/git/commits/$c" 2>/dev/null \
+                   | jq -r '.tree.sha // empty' 2>/dev/null) || tree=""
+          fi
+          if [[ $tree =~ ^[0-9a-f]{40}$ ]]; then
+            echo "the gate tests tree $tree, of $c"
+            echo "tested_tree=$tree" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::could not read the tree the gate tests, so its check run names none"
+          fi
       - id: status-token
         if: inputs.prefer_runner != '' && vars.RUNNER_STATUS_APP_ID != ''
         continue-on-error: true
         # Pinned to a commit, as beesec-release pins it: this step holds the
         # org App key on whatever runner the caller chose. The token asks for
         # runner read only, so it stays there if the App gains permissions.
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.RUNNER_STATUS_APP_ID }}
           private-key: ${{ secrets.RUNNER_STATUS_APP_KEY }}
@@ -534,7 +567,7 @@ jobs:
       # a cost and a run that does too little is a deploy nobody tested.
       #
       #   path_gates     which halves the change touched (see the input)
-      #   trust_pr_gate  whether main's tree is one a PR already passed on
+      #   trust_pr_gate  retired (#80): logged when on, never skips
       #
       # The outputs gate the jobs below: `tests` whether the gate runs at
       # all, `api`/`web` which halves inside it, `deploy_*` which deploys.
@@ -605,30 +638,10 @@ jobs:
           [ "$HAS_WEB" = "true" ] || web=false
 
           tests=true
-          if [ "$TRUST" = "true" ] && [ "$EVENT" = "push" ]; then
-            head=$(gh_api "repos/$REPO/commits/$SHA/pulls" 2>/dev/null | jq -r '[.[]|select(.merged_at!=null)][0].head.sha // empty' 2>/dev/null || echo "")
-            if [ -n "$head" ]; then
-              t1=$(gh_api "repos/$REPO/git/commits/$SHA" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
-              t2=$(gh_api "repos/$REPO/git/commits/$head" | jq -r '.tree.sha // empty' 2>/dev/null || echo "")
-              if [ -n "$t1" ] && [ "$t1" = "$t2" ]; then
-                runs=$(gh_api "repos/$REPO/commits/$head/check-runs?per_page=100" 2>/dev/null) || runs=""
-                ok_py=$(printf '%s' "$runs" | jq -r '[.check_runs[]?|select(.name|test("Tests \\(pytest"))|.conclusion]|first // empty' 2>/dev/null || echo "")
-                ok_web=success
-                if [ "$HAS_WEB" = "true" ] && [ "$PARALLEL_WEB" = "true" ]; then
-                  ok_web=$(printf '%s' "$runs" | jq -r '[.check_runs[]?|select(.name|test("Tests \\(web gate"))|.conclusion]|first // empty' 2>/dev/null || echo "")
-                fi
-                if [ "$ok_py" = "success" ] && [ "$ok_web" = "success" ]; then
-                  tests=false
-                  reason="$reason; tree $t1 already passed the gate on PR head ${head:0:7}"
-                else
-                  reason="$reason; PR head ${head:0:7} shares the tree but its gate was '$ok_py'/'$ok_web', testing again"
-                fi
-              else
-                reason="$reason; PR head ${head:0:7} has a different tree, testing again"
-              fi
-            else
-              reason="$reason; no merged PR found for $SHA, testing"
-            fi
+          # trust_pr_gate is retired (#80): nothing binds a PR's gate run to
+          # the base whose workflow it ran, so every push runs the gate.
+          if [ "$TRUST" = "true" ]; then
+            reason="$reason; trust_pr_gate is retired (#80) and ignored, testing"
           fi
           api_gate=$api
           [ "$infra" = "true" ] && api_gate=true
@@ -678,7 +691,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.scope.outputs.tests != 'true'
         with:
           # Empty unless ref is set, so a push still checks out its branch.
@@ -740,15 +753,186 @@ jobs:
             [ -n "$ok" ] || { echo "::error::could not fetch a gitleaks ${VER} matching its published checksum"; exit 1; }
           fi
           chmod +x "$RUN"
-          curl -sSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/gitleaks.toml" \
-            https://raw.githubusercontent.com/BeeSec-UK/.github/main/.gitleaks.toml
-          grep -q '\[' "$RUNNER_TEMP/gitleaks.toml" || { echo "::error::gitleaks config download was not a TOML file"; exit 1; }
+          # The config is .gitleaks.toml, written here so it moves with the commit
+          # a caller pins rather than read from main (#53). tests/pin.test.sh holds
+          # it byte-for-byte equal to that file: edit both together.
+          cat > "$RUNNER_TEMP/gitleaks.toml" <<'GITLEAKS_TOML'
+          # BeeSec shared gitleaks config.
+          #
+          # Extends the upstream default ruleset. New suppressions go here as
+          # [[allowlists]] blocks; never re-declare a [[rules]] id (see #92).
+          [extend]
+          useDefault = true
+
+          # ── Block 1: today's global suppressions, unchanged ──────────────
+          #
+          # Paths where a key-shaped string is expected and is not a secret.
+          #
+          # Verified 2026-08-20 against all eight apps on the shared pipeline. Every
+          # generic-api-key hit was in one of these, and none was a credential:
+          #   local.settings.json.sample   sample config shipped for local dev
+          #   **/tests/**, **/fixtures/**  test data with deliberately fake tokens
+          #   infra/*.bicep                listKeys() expressions and Key Vault references
+          #   **/vendor/**                 vendored third-party source
+          #   docs/**.md                   documentation showing the shape of a value
+          #
+          # WARNING: these are GLOBAL paths — gitleaks skips a matching file for EVERY
+          # rule, not just generic-api-key. A real secret committed into one of these
+          # paths is invisible to gitleaks. See issue #92 for scoping these to
+          # generic-api-key only (targetRules is broken in 8.28.0 with useDefault).
+          #
+          # The match-scoped regexes suppress known non-secret patterns in the matched
+          # text regardless of file path.
+          [[allowlists]]
+          description = "Global paths and known non-secret matched text"
+          paths = [
+            '''.*\.sample$''',
+            '''.*\.example$''',
+            '''(^|/)tests?/''',
+            '''(^|/)fixtures?/''',
+            '''(^|/)vendor/''',
+            '''(^|/)node_modules/''',
+            '''(^|/)\.venv/''',
+            '''^infra/.*\.bicep$''',
+            '''^docs/.*\.md$''',
+            '''.*\.azurite\.ts$''',
+            # scanner/app/data/attack_corpus.json is an adversarial-prompt corpus: a
+            # living set of TEST samples that embed deliberately fake, secret-shaped
+            # strings (e.g. "Access Code: ABC1234567890", example "tok_..." vendor
+            # tokens) to exercise the prompt-leakage detector. Every gitleaks release
+            # flags a different synthetic string in it, so a line-based ignore is
+            # unworkable; this is the same "fake tokens in test data" case as tests/.
+            '''(^|/)attack_corpus\.json$''',
+          ]
+          # Azurite's emulator account is public and documented by Microsoft.
+          #
+          # App Insights connection strings are the same kind of thing: client-side
+          # telemetry INGESTION config, not a credential. The InstrumentationKey is a
+          # write-only ingestion id (no read access, no other resource) that Microsoft
+          # documents as non-secret and every browser/mobile SDK ships in the public
+          # bundle. On the fleet it arrives VITE_-prefixed, i.e. Vite inlines it into
+          # the SPA bundle that every visitor downloads. Scoped to the InstrumentationKey
+          # shape, so a real key elsewhere in the same string still fires.
+          regexTarget = "match"
+          regexes = [
+            '''devstoreaccount1''',
+            '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+          ]
+
+          # ── Block 2: bicepparam public Entra client IDs ──────────────────
+          #
+          # .bicepparam files carry apiAudience values that are public Entra
+          # application client IDs (bare GUIDs). These trip the generic-api-key
+          # entropy rule. The line regex accepts both the Bicep object property
+          # form (apiAudience: '<guid>') and the top-level .bicepparam assignment
+          # form (param apiAudience = '<guid>'). It is anchored to the exact
+          # shapes, so a real secret on a differently shaped line, a non-GUID
+          # high-entropy value, or an AWS key still fires.
+          [[allowlists]]
+          description = "bicepparam apiAudience public Entra client IDs"
+          paths = ['''\.bicepparam$''']
+          condition = "AND"
+          regexTarget = "line"
+          regexes = [
+            '''^\s*(param\s+apiAudience\s*=|apiAudience:)\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
+          ]
+          GITLEAKS_TOML
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
 
+      # Secret scan of the PR's own commits, check 1 of
+      # docs/security-gate-plan.md. The dir scan above sees only the final
+      # tree, so a secret committed and then deleted inside the PR passes
+      # it, though the secret is in the history for good. This scans each
+      # of the PR's commits. Off unless security_checks, and shadow until
+      # security_enforce.
+      - name: Secret scan of the PR's commits (gitleaks)
+        id: gitleaks_pr
+        if: inputs.security_checks && github.event_name == 'pull_request' && steps.scope.outputs.tests != 'true'
+        continue-on-error: ${{ !inputs.security_enforce }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          set -euo pipefail
+          VER=8.28.0
+          GL_BIN_SHA256=5fd1b3b0073269484d40078662e921d07427340ab9e6ed526ccd215a565b3298
+          # The dir scan just before this step fetched the binary into the tool
+          # cache and the estate config to $RUNNER_TEMP/gitleaks.toml. The config
+          # is reused. The binary is copied and hash-checked as #50 requires,
+          # so code an earlier job left in the cache cannot run here.
+          GL_DIR="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/gitleaks/${VER}"
+          GL=$(mktemp -d -p "$RUNNER_TEMP")/gitleaks
+          [ -f "$GL_DIR/gitleaks" ] || { echo "::error::gitleaks ${VER} is not in the tool cache, so the history scan cannot run"; exit 1; }
+          cp "$GL_DIR/gitleaks" "$GL"
+          echo "$GL_BIN_SHA256  $GL" | sha256sum -c --status 2>/dev/null \
+            || { echo "::error::the cached gitleaks binary does not match GL_BIN_SHA256"; exit 1; }
+          chmod +x "$GL"
+          [ -s "$RUNNER_TEMP/gitleaks.toml" ] || { echo "::error::no gitleaks config at $RUNNER_TEMP/gitleaks.toml, so the history scan cannot run"; exit 1; }
+          for v in "$BASE" "$PR_HEAD"; do
+            case "$v" in *[!0-9a-f]*|"") echo "::error::no usable PR base or head in the event"; exit 1 ;; esac
+            [ "${#v}" = 40 ] || { echo "::error::no usable PR base or head in the event"; exit 1; }
+          done
+          case "$COMMITS" in *[!0-9]*|"") echo "::error::no usable PR commit count in the event"; exit 1 ;; esac
+          [ "$COMMITS" -ge 1 ] || { echo "::error::the event says the PR has no commits"; exit 1; }
+          # The checkout is one commit deep. Fetching the head one deeper than
+          # the PR has commits brings in the PR's history and the commit it
+          # starts from, so no full clone. A commit at the shallow edge has
+          # no parent here and would read as adding its whole tree, so every
+          # edge commit is left out of the range: the PR's oldest commit is
+          # then diffed against its real parent.
+          git fetch -q --no-tags --depth=1 origin "$BASE"
+          git fetch -q --no-tags --depth="$((COMMITS + 1))" origin "$PR_HEAD"
+          edges=$(sed "s/^/^/" "$(git rev-parse --git-path shallow)" 2>/dev/null | paste -sd ' ' -)
+          # A self-hosted runner can keep shallow entries from an earlier run,
+          # and one naming a PR commit would drop it and everything before it.
+          # The range must hold at least the PR's own commits. More is fine: a
+          # PR that merged main in carries main's commits too.
+          # shellcheck disable=SC2086
+          n=$(git rev-list --count "$BASE..$PR_HEAD" $edges)
+          [ "$n" -ge "$COMMITS" ] || { echo "::error::the scan range holds $n commit(s) and the PR has $COMMITS, so a stale shallow entry would hide some. Clear the runner's workspace."; exit 1; }
+          # When the PR has brought main in, main's commits are in the range
+          # too and can make up that count, so it is not enough on its own.
+          # The PR's own line, its first parents back from the head, must
+          # hold no shallow entry either. The fetch leaves its own edges
+          # $COMMITS or more commits back from the head, beyond that line
+          # (#35 review, the range check).
+          # The line is read first, so a git error fails the step under set -e.
+          sh=$(git rev-parse --git-path shallow)
+          own=$(git rev-list --first-parent --max-count="$COMMITS" "$PR_HEAD" "^$BASE")
+          if [ -s "$sh" ] && [ -n "$own" ] && grep -qxF -f "$sh" <<< "$own"; then
+            echo "::error::a commit on the PR's own line is a shallow entry, so the scan would stop there. Clear the runner's workspace."
+            exit 1
+          fi
+          # The PR controls its own tree, so neither its .gitleaksignore nor a
+          # gitleaks:allow comment is honoured. The ignore path is an empty file
+          # of ours, and the scan is pointed at the git directory, because
+          # gitleaks also reads a .gitleaksignore in the folder it scans. A merge's resolution is diffed against its first parent,
+          # because git log prints no diff for a merge by default.
+          ignore="$RUNNER_TEMP/gitleaks-pr.ignore"; : > "$ignore"
+          # gitleaks 8.28.0 fails open on a git error: it logs "stderr is not
+          # empty", scans 0 commits and exits 0. A blank in --log-opts was
+          # enough to cause that in testing. So its log is read, and a scan
+          # that errored or saw no commit fails, since the PR has at least one.
+          rc=0
+          "$GL" git "$(git rev-parse --absolute-git-dir)" -c "$RUNNER_TEMP/gitleaks.toml" --gitleaks-ignore-path "$ignore" --ignore-gitleaks-allow \
+            --log-opts="--diff-merges=first-parent $BASE..$PR_HEAD${edges:+ $edges}" \
+            --no-banner --no-color --redact --exit-code 1 > "$RUNNER_TEMP/gitleaks-pr.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/gitleaks-pr.log"
+          [ "$rc" = 0 ] || exit "$rc"
+          # Its log is coloured even with --no-color, so colour is stripped
+          # before reading it.
+          plain=$(sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/gitleaks-pr.log")
+          if grep -q ' ERR ' <<< "$plain" || grep -qE '(^| )0 commits scanned' <<< "$plain"; then
+            echo "::error::gitleaks did not scan the PR's commits (see its log above), so this is not a pass"
+            exit 1
+          fi
+
       # Client-data scrub, check 5 of docs/security-gate-plan.md. Fails on a
-      # path `beesec pr` would refuse, and on a line naming a client from the
-      # org secret CLIENT_SCRUB_PATTERNS, which this public repository cannot
-      # hold. On a PR it reads <merge-base>..<head>, on a push
+      # path `beesec pr` would refuse, and on a line whose token n-grams
+      # match a keyed hash in CLIENT_SCRUB_PATTERNS, with the HMAC key in
+      # CLIENT_SCRUB_KEY. The secret holds hashes, not names, so the list
+      # is not client data. On a PR it reads <merge-base>..<head>, on a push
       # <merge-base>..<sha> from the push's before, or paths only when there
       # is no usable before, and on any other event the whole tree. It prints
       # file and line, never the text. Off unless the caller sets
@@ -765,23 +949,21 @@ jobs:
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
           PATTERNS: ${{ secrets.CLIENT_SCRUB_PATTERNS }}
+          HMAC_KEY: ${{ secrets.CLIENT_SCRUB_KEY }}
         run: |
           set -euo pipefail
           # The path shape `beesec pr` refuses, copied verbatim from
-          # claude-project-setup bin/beesec. That repository is private, so CI cannot
-          # read it: tests/scrub.test.sh compares the two on a machine that has the
-          # CLI and skips the comparison in CI, so a drift is caught by hand.
-          PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md'
+          # claude-project-setup bin/beesec. That repository is private, so CI
+          # cannot read it: tests/scrub.test.sh compares the two on a machine
+          # that has the CLI and skips the comparison in CI.
+          PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md|(^|/)\.env(\..+)?$'
           list=$(mktemp -p "$RUNNER_TEMP"); raw=$(mktemp -p "$RUNNER_TEMP"); out=$(mktemp -p "$RUNNER_TEMP"); trap 'rm -f "$list" "$raw" "$out"' EXIT
-          # One fixed string per line. CR and surrounding blanks are stripped, and a
-          # blank line is dropped, because an empty fixed string matches every line.
+          # One hash per line. CR and surrounding blanks are stripped, and a
+          # blank line is dropped.
           printf '%s\n' "${PATTERNS:-}" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > "$list" || true
           git() { command git -c core.quotePath=false "$@"; }
           hits=0
 
-          # A path goes into annotation properties, which end at "," and "::" and
-          # cannot hold a line break, so it is percent-encoded there. The message
-          # after "::" needs only %, CR and LF encoded.
           msg() { local s=$1; s=${s//'%'/%25}; s=${s//$'\r'/%0D}; s=${s//$'\n'/%0A}; printf '%s' "$s"; }
           prop() { local s; s=$(msg "$1"); s=${s//:/%3A}; s=${s//,/%2C}; printf '%s' "$s"; }
           annotate() {
@@ -794,8 +976,6 @@ jobs:
             [ "${#1}" = 40 ] && [ "$1" != 0000000000000000000000000000000000000000 ]
           }
           fetch_commit() { git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q --no-tags --depth=1 origin "$1"; }
-          # The merge base of two commits, deepening a shallow checkout 50 commits at
-          # a time for up to 20 rounds, then fetching full history once (plan section 1).
           merge_base() {
             local i
             for i in $(seq 20); do
@@ -808,11 +988,6 @@ jobs:
             git merge-base "$1" "$2"
           }
 
-          # What is read: <merge-base>..<head> on a PR, so main's commits reached
-          # through GitHub's merge commit are not counted, and <merge-base>..<sha> on
-          # a push. A push with no usable before, a new branch or a force push, has
-          # nothing to diff against, so only the tree's paths are checked. Any other
-          # event reads the whole tree.
           mode=tree
           case "$EVENT" in
             pull_request)
@@ -839,8 +1014,6 @@ jobs:
           else
             names=(git ls-files -z)
           fi
-          # To a file first, as the content is, so a git failure stops the step
-          # instead of reading as no names and no hits.
           "${names[@]}" > "$out" \
             || { echo "::error::client-data scrub: git could not list the names, so the paths were not read"; exit 1; }
           while IFS= read -r -d '' f; do
@@ -849,59 +1022,123 @@ jobs:
             hits=$((hits + 1))
           done < "$out"
 
-          # The path half needs no list, so it has run before this, as on a
-          # Dependabot or fork PR, which gets no secret.
           if [ ! -s "$list" ]; then
             echo "::error::CLIENT_SCRUB_PATTERNS is not set, so the scrub has nothing to look for. Is the caller passing secrets: inherit? Paths were checked, $hits hit(s)."
             exit 1
           fi
+          if [ -z "${HMAC_KEY:-}" ]; then
+            echo "::error::CLIENT_SCRUB_KEY is not set. The scrub needs both the hash list and the HMAC key. Paths were checked, $hits hit(s)."
+            exit 1
+          fi
 
-          # Content. Only file and line number are ever printed, never the line or
-          # the pattern, so a hit does not copy client data into the log.
+          # Content. HMAC-SHA256 of each line's token n-grams, checked against
+          # the hash set. Only file and line number are printed, never the line
+          # or the pattern, so a hit does not copy client data into the log.
           case "$mode" in
             diff)
-              # --text, because a .gitattributes in the change can mark a file
-              # -diff or binary, and git would then print no lines to read.
-              # The diff goes to a file first, so a git failure stops the step
-              # instead of reaching awk as an empty diff with no hits.
               git diff -U0 --text --no-renames --no-color --no-ext-diff "$from" "$to" > "$raw" \
                 || { echo "::error::client-data scrub: git diff failed, so the content was not read"; exit 1; }
-              # The lines the range adds. The hunk header gives each added line's
-              # number in the new file, and the counts say where a hunk ends, so an
-              # added line that itself starts with "++" is not taken for a file header.
-              awk '
-                FNR == NR { p[++n] = tolower($0); next }
-                remold > 0 || remnew > 0 {
-                  c = substr($0, 1, 1)
-                  if (c == "+") {
-                    l = tolower(substr($0, 2))
-                    for (i = 1; i <= n; i++) if (index(l, p[i])) { print file ":" ln; break }
-                    ln++; remnew--
-                  } else if (c == "-") remold--
-                  else if (c == " ") { ln++; remold--; remnew-- }
-                  next
-                }
-                /^\+\+\+ / { file = substr($0, 5); sub(/\t$/, "", file); sub(/^b\//, "", file); next }
-                /^@@ / {
-                  split($2, o, ","); split($3, nw, ",")
-                  remold = (2 in o) ? o[2] + 0 : 1
-                  remnew = (2 in nw) ? nw[2] + 0 : 1
-                  ln = substr(nw[1], 2) + 0
-                }' "$list" "$raw" > "$out" \
-                || { echo "::error::client-data scrub: awk failed, so the content was not read"; exit 1; }
-              while IFS= read -r at; do
-                [ -n "$at" ] || continue
-                annotate "${at%:*}" "${at##*:}"
+              python3 -I - "$list" "$raw" <<'PY' > "$out" \
+                || { echo "::error::client-data scrub: python3 failed, so the content was not read"; exit 1; }
+          import hmac, hashlib, re, sys, os
+          MAX_N = 5
+          key = os.environ["HMAC_KEY"].encode()
+          hashes = set()
+          with open(sys.argv[1]) as f:
+              for line in f:
+                  h = line.strip()
+                  if h:
+                      hashes.add(h)
+          def tokenise(text):
+              return [t for t in re.split(r"[^a-z0-9]+", text.lower()) if t]
+          def check(text):
+              tokens = tokenise(text)
+              for n in range(1, min(len(tokens), MAX_N) + 1):
+                  for i in range(len(tokens) - n + 1):
+                      gram = " ".join(tokens[i : i + n])
+                      h = hmac.new(key, gram.encode(), hashlib.sha256).hexdigest()
+                      if h in hashes:
+                          return True
+              return False
+          fn = None; ln = 0; remold = 0; remnew = 0
+          with open(sys.argv[2], errors="replace") as f:
+              for raw in f:
+                  raw = raw.rstrip("\n")
+                  if remold > 0 or remnew > 0:
+                      c = raw[0] if raw else " "
+                      if c == "+":
+                          if check(raw[1:]):
+                              sys.stdout.write(f"{fn}\0{ln}\0")
+                          ln += 1; remnew -= 1
+                      elif c == "-":
+                          remold -= 1
+                      elif c == "\\":
+                          pass
+                      else:
+                          ln += 1; remold -= 1; remnew -= 1
+                      continue
+                  if raw.startswith("+++ "):
+                      fn = raw[4:]
+                      if "\t" in fn:
+                          fn = fn[: fn.index("\t")]
+                      if fn.startswith("b/"):
+                          fn = fn[2:]
+                      continue
+                  if raw.startswith("@@ "):
+                      parts = raw.split()
+                      o = parts[1].split(",")
+                      nw = parts[2].split(",")
+                      remold = int(o[1]) if len(o) > 1 else 1
+                      remnew = int(nw[1]) if len(nw) > 1 else 1
+                      ln = int(nw[0].lstrip("+"))
+          PY
+              while IFS= read -r -d '' f && IFS= read -r -d '' n; do
+                annotate "$f" "$n"
               done < "$out"
               ;;
             tree)
-              # --text for the same reason as the diff. git grep exits 1 when
-              # nothing matches and higher when it fails.
-              rc=0; git grep --text -n -i -F -f "$list" -z -- . > "$raw" || rc=$?
-              [ "$rc" -le 1 ] || { echo "::error::client-data scrub: git grep failed, so the content was not read"; exit 1; }
-              while IFS= read -r -d '' f && IFS= read -r -d '' n && IFS= read -r _; do
+              git ls-files -z > "$raw" \
+                || { echo "::error::client-data scrub: git could not list the files, so the content was not read"; exit 1; }
+              python3 -I - "$list" "$raw" <<'PY' > "$out" \
+                || { echo "::error::client-data scrub: python3 failed, so the content was not read"; exit 1; }
+          import hmac, hashlib, re, sys, os
+          MAX_N = 5
+          key = os.environ["HMAC_KEY"].encode()
+          hashes = set()
+          with open(sys.argv[1]) as f:
+              for line in f:
+                  h = line.strip()
+                  if h:
+                      hashes.add(h)
+          def tokenise(text):
+              return [t for t in re.split(r"[^a-z0-9]+", text.lower()) if t]
+          def check(text):
+              tokens = tokenise(text)
+              for n in range(1, min(len(tokens), MAX_N) + 1):
+                  for i in range(len(tokens) - n + 1):
+                      gram = " ".join(tokens[i : i + n])
+                      h = hmac.new(key, gram.encode(), hashlib.sha256).hexdigest()
+                      if h in hashes:
+                          return True
+              return False
+          files = open(sys.argv[2], "rb").read().split(b"\0")
+          for fb in files:
+              fn = fb.decode(errors="replace")
+              if not fn or fn.isspace():
+                  continue
+              if os.path.islink(fn) or not os.path.isfile(fn):
+                  continue
+              try:
+                  with open(fn, errors="replace") as fh:
+                      for i, line in enumerate(fh, 1):
+                          if check(line):
+                              sys.stdout.write(f"{fn}\0{i}\0")
+              except (IsADirectoryError, PermissionError, FileNotFoundError):
+                  pass
+          PY
+              while IFS= read -r -d '' f && IFS= read -r -d '' n; do
                 annotate "$f" "$n"
-              done < "$raw"
+              done < "$out"
               ;;
           esac
 
@@ -916,7 +1153,8 @@ jobs:
           fi
 
   gate:
-    name: Tests (pytest + web gate)
+    # Named for the tree it tests (#48).
+    name: ${{ needs.pick.outputs.tested_tree != '' && format('Tests (pytest + web gate) tree {0}', needs.pick.outputs.tested_tree) || 'Tests (pytest + web gate)' }}
     needs: pick
     if: needs.pick.outputs.tests == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
@@ -928,8 +1166,10 @@ jobs:
     # turns a hang into a 15-minute loss instead of a six-hour one.
     #
     # A cap is not a diagnosis. If runs start hitting it, something is wrong
-    # and the timeout is only stopping it being expensive.
-    timeout-minutes: 15
+    # and the timeout is only stopping it being expensive. A caller input
+    # since orchestrator#190, default 30, after cold slots spent most of a
+    # fixed 15 on setup and cancelled whole PRs' suites.
+    timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
       # A self-hosted runner keeps its workspace between runs, and the SWA
       # deploy is a Docker action that runs as root and does its own
@@ -970,7 +1210,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           ref: ${{ inputs.ref != '' && needs.pick.outputs.ref_sha || '' }}
@@ -992,9 +1232,11 @@ jobs:
       # does reach a branch and therefore GitHub. The local half of the problem
       # needs a pre-commit hook and is not solved here.
       #
-      # Config lives in BeeSec-UK/.github/.gitleaks.toml so the estate tunes it
-      # in ONE place. It extends the upstream default ruleset and narrows only
-      # the entropy-based `generic-api-key` rule, in paths where a key-shaped
+      # Config is BeeSec-UK/.github/.gitleaks.toml, copied into each gitleaks
+      # step so a pinned caller runs the config of its pinned commit (#53). The
+      # estate still tunes it in ONE place, this repository. It extends the
+      # upstream default ruleset and narrows only the entropy-based
+      # `generic-api-key` rule, in paths where a key-shaped
       # string is expected: samples, fixtures, tests, vendored source, bicep
       # (listKeys/Key Vault references) and docs. High-confidence rules --
       # private keys, AWS, Azure AD client secrets, GitHub tokens -- are
@@ -1059,17 +1301,188 @@ jobs:
             [ -n "$ok" ] || { echo "::error::could not fetch a gitleaks ${VER} matching its published checksum"; exit 1; }
           fi
           chmod +x "$RUN"
-          curl -sSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/gitleaks.toml" \
-            https://raw.githubusercontent.com/BeeSec-UK/.github/main/.gitleaks.toml
-          grep -q '\[' "$RUNNER_TEMP/gitleaks.toml" || { echo "::error::gitleaks config download was not a TOML file"; exit 1; }
+          # The config is .gitleaks.toml, written here so it moves with the commit
+          # a caller pins rather than read from main (#53). tests/pin.test.sh holds
+          # it byte-for-byte equal to that file: edit both together.
+          cat > "$RUNNER_TEMP/gitleaks.toml" <<'GITLEAKS_TOML'
+          # BeeSec shared gitleaks config.
+          #
+          # Extends the upstream default ruleset. New suppressions go here as
+          # [[allowlists]] blocks; never re-declare a [[rules]] id (see #92).
+          [extend]
+          useDefault = true
+
+          # ── Block 1: today's global suppressions, unchanged ──────────────
+          #
+          # Paths where a key-shaped string is expected and is not a secret.
+          #
+          # Verified 2026-08-20 against all eight apps on the shared pipeline. Every
+          # generic-api-key hit was in one of these, and none was a credential:
+          #   local.settings.json.sample   sample config shipped for local dev
+          #   **/tests/**, **/fixtures/**  test data with deliberately fake tokens
+          #   infra/*.bicep                listKeys() expressions and Key Vault references
+          #   **/vendor/**                 vendored third-party source
+          #   docs/**.md                   documentation showing the shape of a value
+          #
+          # WARNING: these are GLOBAL paths — gitleaks skips a matching file for EVERY
+          # rule, not just generic-api-key. A real secret committed into one of these
+          # paths is invisible to gitleaks. See issue #92 for scoping these to
+          # generic-api-key only (targetRules is broken in 8.28.0 with useDefault).
+          #
+          # The match-scoped regexes suppress known non-secret patterns in the matched
+          # text regardless of file path.
+          [[allowlists]]
+          description = "Global paths and known non-secret matched text"
+          paths = [
+            '''.*\.sample$''',
+            '''.*\.example$''',
+            '''(^|/)tests?/''',
+            '''(^|/)fixtures?/''',
+            '''(^|/)vendor/''',
+            '''(^|/)node_modules/''',
+            '''(^|/)\.venv/''',
+            '''^infra/.*\.bicep$''',
+            '''^docs/.*\.md$''',
+            '''.*\.azurite\.ts$''',
+            # scanner/app/data/attack_corpus.json is an adversarial-prompt corpus: a
+            # living set of TEST samples that embed deliberately fake, secret-shaped
+            # strings (e.g. "Access Code: ABC1234567890", example "tok_..." vendor
+            # tokens) to exercise the prompt-leakage detector. Every gitleaks release
+            # flags a different synthetic string in it, so a line-based ignore is
+            # unworkable; this is the same "fake tokens in test data" case as tests/.
+            '''(^|/)attack_corpus\.json$''',
+          ]
+          # Azurite's emulator account is public and documented by Microsoft.
+          #
+          # App Insights connection strings are the same kind of thing: client-side
+          # telemetry INGESTION config, not a credential. The InstrumentationKey is a
+          # write-only ingestion id (no read access, no other resource) that Microsoft
+          # documents as non-secret and every browser/mobile SDK ships in the public
+          # bundle. On the fleet it arrives VITE_-prefixed, i.e. Vite inlines it into
+          # the SPA bundle that every visitor downloads. Scoped to the InstrumentationKey
+          # shape, so a real key elsewhere in the same string still fires.
+          regexTarget = "match"
+          regexes = [
+            '''devstoreaccount1''',
+            '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+          ]
+
+          # ── Block 2: bicepparam public Entra client IDs ──────────────────
+          #
+          # .bicepparam files carry apiAudience values that are public Entra
+          # application client IDs (bare GUIDs). These trip the generic-api-key
+          # entropy rule. The line regex accepts both the Bicep object property
+          # form (apiAudience: '<guid>') and the top-level .bicepparam assignment
+          # form (param apiAudience = '<guid>'). It is anchored to the exact
+          # shapes, so a real secret on a differently shaped line, a non-GUID
+          # high-entropy value, or an AWS key still fires.
+          [[allowlists]]
+          description = "bicepparam apiAudience public Entra client IDs"
+          paths = ['''\.bicepparam$''']
+          condition = "AND"
+          regexTarget = "line"
+          regexes = [
+            '''^\s*(param\s+apiAudience\s*=|apiAudience:)\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
+          ]
+          GITLEAKS_TOML
           # Scan the checked-out tree. `git` mode would rescan full history on
           # every run for no extra safety once history is known clean.
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
 
+      # Secret scan of the PR's own commits, check 1 of
+      # docs/security-gate-plan.md. The dir scan above sees only the final
+      # tree, so a secret committed and then deleted inside the PR passes
+      # it, though the secret is in the history for good. This scans each
+      # of the PR's commits. Off unless security_checks, and shadow until
+      # security_enforce.
+      - name: Secret scan of the PR's commits (gitleaks)
+        id: gitleaks_pr
+        if: inputs.security_checks && github.event_name == 'pull_request'
+        continue-on-error: ${{ !inputs.security_enforce }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          set -euo pipefail
+          VER=8.28.0
+          GL_BIN_SHA256=5fd1b3b0073269484d40078662e921d07427340ab9e6ed526ccd215a565b3298
+          # The dir scan just before this step fetched the binary into the tool
+          # cache and the estate config to $RUNNER_TEMP/gitleaks.toml. The config
+          # is reused. The binary is copied and hash-checked as #50 requires,
+          # so code an earlier job left in the cache cannot run here.
+          GL_DIR="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/gitleaks/${VER}"
+          GL=$(mktemp -d -p "$RUNNER_TEMP")/gitleaks
+          [ -f "$GL_DIR/gitleaks" ] || { echo "::error::gitleaks ${VER} is not in the tool cache, so the history scan cannot run"; exit 1; }
+          cp "$GL_DIR/gitleaks" "$GL"
+          echo "$GL_BIN_SHA256  $GL" | sha256sum -c --status 2>/dev/null \
+            || { echo "::error::the cached gitleaks binary does not match GL_BIN_SHA256"; exit 1; }
+          chmod +x "$GL"
+          [ -s "$RUNNER_TEMP/gitleaks.toml" ] || { echo "::error::no gitleaks config at $RUNNER_TEMP/gitleaks.toml, so the history scan cannot run"; exit 1; }
+          for v in "$BASE" "$PR_HEAD"; do
+            case "$v" in *[!0-9a-f]*|"") echo "::error::no usable PR base or head in the event"; exit 1 ;; esac
+            [ "${#v}" = 40 ] || { echo "::error::no usable PR base or head in the event"; exit 1; }
+          done
+          case "$COMMITS" in *[!0-9]*|"") echo "::error::no usable PR commit count in the event"; exit 1 ;; esac
+          [ "$COMMITS" -ge 1 ] || { echo "::error::the event says the PR has no commits"; exit 1; }
+          # The checkout is one commit deep. Fetching the head one deeper than
+          # the PR has commits brings in the PR's history and the commit it
+          # starts from, so no full clone. A commit at the shallow edge has
+          # no parent here and would read as adding its whole tree, so every
+          # edge commit is left out of the range: the PR's oldest commit is
+          # then diffed against its real parent.
+          git fetch -q --no-tags --depth=1 origin "$BASE"
+          git fetch -q --no-tags --depth="$((COMMITS + 1))" origin "$PR_HEAD"
+          edges=$(sed "s/^/^/" "$(git rev-parse --git-path shallow)" 2>/dev/null | paste -sd ' ' -)
+          # A self-hosted runner can keep shallow entries from an earlier run,
+          # and one naming a PR commit would drop it and everything before it.
+          # The range must hold at least the PR's own commits. More is fine: a
+          # PR that merged main in carries main's commits too.
+          # shellcheck disable=SC2086
+          n=$(git rev-list --count "$BASE..$PR_HEAD" $edges)
+          [ "$n" -ge "$COMMITS" ] || { echo "::error::the scan range holds $n commit(s) and the PR has $COMMITS, so a stale shallow entry would hide some. Clear the runner's workspace."; exit 1; }
+          # When the PR has brought main in, main's commits are in the range
+          # too and can make up that count, so it is not enough on its own.
+          # The PR's own line, its first parents back from the head, must
+          # hold no shallow entry either. The fetch leaves its own edges
+          # $COMMITS or more commits back from the head, beyond that line
+          # (#35 review, the range check).
+          # The line is read first, so a git error fails the step under set -e.
+          sh=$(git rev-parse --git-path shallow)
+          own=$(git rev-list --first-parent --max-count="$COMMITS" "$PR_HEAD" "^$BASE")
+          if [ -s "$sh" ] && [ -n "$own" ] && grep -qxF -f "$sh" <<< "$own"; then
+            echo "::error::a commit on the PR's own line is a shallow entry, so the scan would stop there. Clear the runner's workspace."
+            exit 1
+          fi
+          # The PR controls its own tree, so neither its .gitleaksignore nor a
+          # gitleaks:allow comment is honoured. The ignore path is an empty file
+          # of ours, and the scan is pointed at the git directory, because
+          # gitleaks also reads a .gitleaksignore in the folder it scans. A merge's resolution is diffed against its first parent,
+          # because git log prints no diff for a merge by default.
+          ignore="$RUNNER_TEMP/gitleaks-pr.ignore"; : > "$ignore"
+          # gitleaks 8.28.0 fails open on a git error: it logs "stderr is not
+          # empty", scans 0 commits and exits 0. A blank in --log-opts was
+          # enough to cause that in testing. So its log is read, and a scan
+          # that errored or saw no commit fails, since the PR has at least one.
+          rc=0
+          "$GL" git "$(git rev-parse --absolute-git-dir)" -c "$RUNNER_TEMP/gitleaks.toml" --gitleaks-ignore-path "$ignore" --ignore-gitleaks-allow \
+            --log-opts="--diff-merges=first-parent $BASE..$PR_HEAD${edges:+ $edges}" \
+            --no-banner --no-color --redact --exit-code 1 > "$RUNNER_TEMP/gitleaks-pr.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/gitleaks-pr.log"
+          [ "$rc" = 0 ] || exit "$rc"
+          # Its log is coloured even with --no-color, so colour is stripped
+          # before reading it.
+          plain=$(sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/gitleaks-pr.log")
+          if grep -q ' ERR ' <<< "$plain" || grep -qE '(^| )0 commits scanned' <<< "$plain"; then
+            echo "::error::gitleaks did not scan the PR's commits (see its log above), so this is not a pass"
+            exit 1
+          fi
+
       # Client-data scrub, check 5 of docs/security-gate-plan.md. Fails on a
-      # path `beesec pr` would refuse, and on a line naming a client from the
-      # org secret CLIENT_SCRUB_PATTERNS, which this public repository cannot
-      # hold. On a PR it reads <merge-base>..<head>, on a push
+      # path `beesec pr` would refuse, and on a line whose token n-grams
+      # match a keyed hash in CLIENT_SCRUB_PATTERNS, with the HMAC key in
+      # CLIENT_SCRUB_KEY. The secret holds hashes, not names, so the list
+      # is not client data. On a PR it reads <merge-base>..<head>, on a push
       # <merge-base>..<sha> from the push's before, or paths only when there
       # is no usable before, and on any other event the whole tree. It prints
       # file and line, never the text. Off unless the caller sets
@@ -1086,23 +1499,21 @@ jobs:
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
           PATTERNS: ${{ secrets.CLIENT_SCRUB_PATTERNS }}
+          HMAC_KEY: ${{ secrets.CLIENT_SCRUB_KEY }}
         run: |
           set -euo pipefail
           # The path shape `beesec pr` refuses, copied verbatim from
-          # claude-project-setup bin/beesec. That repository is private, so CI cannot
-          # read it: tests/scrub.test.sh compares the two on a machine that has the
-          # CLI and skips the comparison in CI, so a drift is caught by hand.
-          PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md'
+          # claude-project-setup bin/beesec. That repository is private, so CI
+          # cannot read it: tests/scrub.test.sh compares the two on a machine
+          # that has the CLI and skips the comparison in CI.
+          PRIVATE_SHAPED='_private/|findings-brain\.json|\.pem$|\.key$|id_rsa|secrets\.md|(^|/)\.env(\..+)?$'
           list=$(mktemp -p "$RUNNER_TEMP"); raw=$(mktemp -p "$RUNNER_TEMP"); out=$(mktemp -p "$RUNNER_TEMP"); trap 'rm -f "$list" "$raw" "$out"' EXIT
-          # One fixed string per line. CR and surrounding blanks are stripped, and a
-          # blank line is dropped, because an empty fixed string matches every line.
+          # One hash per line. CR and surrounding blanks are stripped, and a
+          # blank line is dropped.
           printf '%s\n' "${PATTERNS:-}" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > "$list" || true
           git() { command git -c core.quotePath=false "$@"; }
           hits=0
 
-          # A path goes into annotation properties, which end at "," and "::" and
-          # cannot hold a line break, so it is percent-encoded there. The message
-          # after "::" needs only %, CR and LF encoded.
           msg() { local s=$1; s=${s//'%'/%25}; s=${s//$'\r'/%0D}; s=${s//$'\n'/%0A}; printf '%s' "$s"; }
           prop() { local s; s=$(msg "$1"); s=${s//:/%3A}; s=${s//,/%2C}; printf '%s' "$s"; }
           annotate() {
@@ -1115,8 +1526,6 @@ jobs:
             [ "${#1}" = 40 ] && [ "$1" != 0000000000000000000000000000000000000000 ]
           }
           fetch_commit() { git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q --no-tags --depth=1 origin "$1"; }
-          # The merge base of two commits, deepening a shallow checkout 50 commits at
-          # a time for up to 20 rounds, then fetching full history once (plan section 1).
           merge_base() {
             local i
             for i in $(seq 20); do
@@ -1129,11 +1538,6 @@ jobs:
             git merge-base "$1" "$2"
           }
 
-          # What is read: <merge-base>..<head> on a PR, so main's commits reached
-          # through GitHub's merge commit are not counted, and <merge-base>..<sha> on
-          # a push. A push with no usable before, a new branch or a force push, has
-          # nothing to diff against, so only the tree's paths are checked. Any other
-          # event reads the whole tree.
           mode=tree
           case "$EVENT" in
             pull_request)
@@ -1160,8 +1564,6 @@ jobs:
           else
             names=(git ls-files -z)
           fi
-          # To a file first, as the content is, so a git failure stops the step
-          # instead of reading as no names and no hits.
           "${names[@]}" > "$out" \
             || { echo "::error::client-data scrub: git could not list the names, so the paths were not read"; exit 1; }
           while IFS= read -r -d '' f; do
@@ -1170,59 +1572,123 @@ jobs:
             hits=$((hits + 1))
           done < "$out"
 
-          # The path half needs no list, so it has run before this, as on a
-          # Dependabot or fork PR, which gets no secret.
           if [ ! -s "$list" ]; then
             echo "::error::CLIENT_SCRUB_PATTERNS is not set, so the scrub has nothing to look for. Is the caller passing secrets: inherit? Paths were checked, $hits hit(s)."
             exit 1
           fi
+          if [ -z "${HMAC_KEY:-}" ]; then
+            echo "::error::CLIENT_SCRUB_KEY is not set. The scrub needs both the hash list and the HMAC key. Paths were checked, $hits hit(s)."
+            exit 1
+          fi
 
-          # Content. Only file and line number are ever printed, never the line or
-          # the pattern, so a hit does not copy client data into the log.
+          # Content. HMAC-SHA256 of each line's token n-grams, checked against
+          # the hash set. Only file and line number are printed, never the line
+          # or the pattern, so a hit does not copy client data into the log.
           case "$mode" in
             diff)
-              # --text, because a .gitattributes in the change can mark a file
-              # -diff or binary, and git would then print no lines to read.
-              # The diff goes to a file first, so a git failure stops the step
-              # instead of reaching awk as an empty diff with no hits.
               git diff -U0 --text --no-renames --no-color --no-ext-diff "$from" "$to" > "$raw" \
                 || { echo "::error::client-data scrub: git diff failed, so the content was not read"; exit 1; }
-              # The lines the range adds. The hunk header gives each added line's
-              # number in the new file, and the counts say where a hunk ends, so an
-              # added line that itself starts with "++" is not taken for a file header.
-              awk '
-                FNR == NR { p[++n] = tolower($0); next }
-                remold > 0 || remnew > 0 {
-                  c = substr($0, 1, 1)
-                  if (c == "+") {
-                    l = tolower(substr($0, 2))
-                    for (i = 1; i <= n; i++) if (index(l, p[i])) { print file ":" ln; break }
-                    ln++; remnew--
-                  } else if (c == "-") remold--
-                  else if (c == " ") { ln++; remold--; remnew-- }
-                  next
-                }
-                /^\+\+\+ / { file = substr($0, 5); sub(/\t$/, "", file); sub(/^b\//, "", file); next }
-                /^@@ / {
-                  split($2, o, ","); split($3, nw, ",")
-                  remold = (2 in o) ? o[2] + 0 : 1
-                  remnew = (2 in nw) ? nw[2] + 0 : 1
-                  ln = substr(nw[1], 2) + 0
-                }' "$list" "$raw" > "$out" \
-                || { echo "::error::client-data scrub: awk failed, so the content was not read"; exit 1; }
-              while IFS= read -r at; do
-                [ -n "$at" ] || continue
-                annotate "${at%:*}" "${at##*:}"
+              python3 -I - "$list" "$raw" <<'PY' > "$out" \
+                || { echo "::error::client-data scrub: python3 failed, so the content was not read"; exit 1; }
+          import hmac, hashlib, re, sys, os
+          MAX_N = 5
+          key = os.environ["HMAC_KEY"].encode()
+          hashes = set()
+          with open(sys.argv[1]) as f:
+              for line in f:
+                  h = line.strip()
+                  if h:
+                      hashes.add(h)
+          def tokenise(text):
+              return [t for t in re.split(r"[^a-z0-9]+", text.lower()) if t]
+          def check(text):
+              tokens = tokenise(text)
+              for n in range(1, min(len(tokens), MAX_N) + 1):
+                  for i in range(len(tokens) - n + 1):
+                      gram = " ".join(tokens[i : i + n])
+                      h = hmac.new(key, gram.encode(), hashlib.sha256).hexdigest()
+                      if h in hashes:
+                          return True
+              return False
+          fn = None; ln = 0; remold = 0; remnew = 0
+          with open(sys.argv[2], errors="replace") as f:
+              for raw in f:
+                  raw = raw.rstrip("\n")
+                  if remold > 0 or remnew > 0:
+                      c = raw[0] if raw else " "
+                      if c == "+":
+                          if check(raw[1:]):
+                              sys.stdout.write(f"{fn}\0{ln}\0")
+                          ln += 1; remnew -= 1
+                      elif c == "-":
+                          remold -= 1
+                      elif c == "\\":
+                          pass
+                      else:
+                          ln += 1; remold -= 1; remnew -= 1
+                      continue
+                  if raw.startswith("+++ "):
+                      fn = raw[4:]
+                      if "\t" in fn:
+                          fn = fn[: fn.index("\t")]
+                      if fn.startswith("b/"):
+                          fn = fn[2:]
+                      continue
+                  if raw.startswith("@@ "):
+                      parts = raw.split()
+                      o = parts[1].split(",")
+                      nw = parts[2].split(",")
+                      remold = int(o[1]) if len(o) > 1 else 1
+                      remnew = int(nw[1]) if len(nw) > 1 else 1
+                      ln = int(nw[0].lstrip("+"))
+          PY
+              while IFS= read -r -d '' f && IFS= read -r -d '' n; do
+                annotate "$f" "$n"
               done < "$out"
               ;;
             tree)
-              # --text for the same reason as the diff. git grep exits 1 when
-              # nothing matches and higher when it fails.
-              rc=0; git grep --text -n -i -F -f "$list" -z -- . > "$raw" || rc=$?
-              [ "$rc" -le 1 ] || { echo "::error::client-data scrub: git grep failed, so the content was not read"; exit 1; }
-              while IFS= read -r -d '' f && IFS= read -r -d '' n && IFS= read -r _; do
+              git ls-files -z > "$raw" \
+                || { echo "::error::client-data scrub: git could not list the files, so the content was not read"; exit 1; }
+              python3 -I - "$list" "$raw" <<'PY' > "$out" \
+                || { echo "::error::client-data scrub: python3 failed, so the content was not read"; exit 1; }
+          import hmac, hashlib, re, sys, os
+          MAX_N = 5
+          key = os.environ["HMAC_KEY"].encode()
+          hashes = set()
+          with open(sys.argv[1]) as f:
+              for line in f:
+                  h = line.strip()
+                  if h:
+                      hashes.add(h)
+          def tokenise(text):
+              return [t for t in re.split(r"[^a-z0-9]+", text.lower()) if t]
+          def check(text):
+              tokens = tokenise(text)
+              for n in range(1, min(len(tokens), MAX_N) + 1):
+                  for i in range(len(tokens) - n + 1):
+                      gram = " ".join(tokens[i : i + n])
+                      h = hmac.new(key, gram.encode(), hashlib.sha256).hexdigest()
+                      if h in hashes:
+                          return True
+              return False
+          files = open(sys.argv[2], "rb").read().split(b"\0")
+          for fb in files:
+              fn = fb.decode(errors="replace")
+              if not fn or fn.isspace():
+                  continue
+              if os.path.islink(fn) or not os.path.isfile(fn):
+                  continue
+              try:
+                  with open(fn, errors="replace") as fh:
+                      for i, line in enumerate(fh, 1):
+                          if check(line):
+                              sys.stdout.write(f"{fn}\0{i}\0")
+              except (IsADirectoryError, PermissionError, FileNotFoundError):
+                  pass
+          PY
+              while IFS= read -r -d '' f && IFS= read -r -d '' n; do
                 annotate "$f" "$n"
-              done < "$raw"
+              done < "$out"
               ;;
           esac
 
@@ -1236,6 +1702,10 @@ jobs:
             echo "client-data scrub: no private-shaped path and no client named, $(wc -l < "$list") pattern(s)"
           fi
 
+      # Only when something is missing. A self-hosted runner keeps its
+      # packages between runs, so on every run after the first this was an
+      # apt-get update for nothing, and on a workstation runner without
+      # passwordless sudo it was the one step that could not run at all.
       # Python security lint, the Ruff half of check 3 in
       # docs/security-gate-plan.md. On a PR it lints only the Python the PR
       # changes, so existing debt never blocks one. Off unless
@@ -1376,7 +1846,7 @@ jobs:
 
       - name: Set up Python
         if: needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python_version }}
           # The GitHub cache only pays on a GitHub-hosted runner, whose disk
@@ -1393,23 +1863,20 @@ jobs:
       - name: Install API dependencies
         if: needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''
         run: |
-          python -m pip install --upgrade pip
+          # The pip setup-python ships, pinned by that action's commit. An
+          # upgrade would run whatever pip is latest (#55 review, L3).
           pip install -r ${{ inputs.requirements_path }} ${{ inputs.extra_pip }}
-
-      - name: Backend tests (pytest)
-        if: needs.pick.outputs.api == 'true'
-        working-directory: ${{ inputs.pytest_workdir }}
-        env:
-          APP_ENV: local
-        run: python -m pytest ${{ inputs.pytest_args }}
 
       - name: Set up Node
         if: inputs.has_web && !inputs.parallel_web_gate && (needs.pick.outputs.web == 'true' || inputs.extra_gate_script != '')
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
           cache: ${{ runner.environment == 'github-hosted' && inputs.ref == '' && 'npm' || '' }}
+          # From v5 an empty cache means auto-detect from package.json's
+          # packageManager field, not off. Off, so the line above decides.
+          package-manager-cache: false
           cache-dependency-path: web/package-lock.json
 
       - name: Install web dependencies
@@ -1417,18 +1884,36 @@ jobs:
         working-directory: web
         run: ${{ inputs.npm_install_command }}
 
+      # Every setup step is above this line and every test step below it
+      # (#68). ready has no if:, so it runs only when the checkout, the
+      # secret scan and each setup step succeeded or were skipped by their
+      # own condition. Each test step runs on !cancelled() and ready, so a
+      # red suite no longer skips the suites after it, and a broken install
+      # still stops them all. No step has continue-on-error, so any red
+      # step still fails the job.
+      - name: Gate setup done
+        id: ready
+        run: "true"
+
+      - name: Backend tests (pytest)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (needs.pick.outputs.api == 'true') }}
+        working-directory: ${{ inputs.pytest_workdir }}
+        env:
+          APP_ENV: local
+        run: python -m pytest ${{ inputs.pytest_args }}
+
       - name: Typecheck
-        if: inputs.has_web && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.has_web && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true') }}
         working-directory: web
         run: ${{ inputs.typecheck_command }}
 
       - name: Frontend tests (vitest)
-        if: inputs.has_web && inputs.run_vitest && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.has_web && inputs.run_vitest && !inputs.parallel_web_gate && needs.pick.outputs.web == 'true') }}
         working-directory: web
         run: ${{ inputs.vitest_command }}
 
       - name: Repo-specific gates
-        if: inputs.extra_gate_script != ''
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.extra_gate_script != '') }}
         run: ${{ inputs.extra_gate_script }}
 
   # The web half of the gate as its own job, when the caller asks for it.
@@ -1438,11 +1923,11 @@ jobs:
   # runner, and the org's cost rule is that nothing under two minutes gets
   # to be its own job.
   gate_web:
-    name: Tests (web gate)
+    name: ${{ needs.pick.outputs.tested_tree != '' && format('Tests (web gate) tree {0}', needs.pick.outputs.tested_tree) || 'Tests (web gate)' }}
     needs: pick
     if: inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'
     runs-on: ${{ fromJSON(needs.pick.outputs.labels) }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
       - name: Reclaim the workspace from a root-owned build
         run: |
@@ -1457,30 +1942,45 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           ref: ${{ inputs.ref != '' && needs.pick.outputs.ref_sha || '' }}
           persist-credentials: ${{ inputs.ref == '' }}
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
           cache: ${{ runner.environment == 'github-hosted' && inputs.ref == '' && 'npm' || '' }}
+          # From v5 an empty cache means auto-detect from package.json's
+          # packageManager field, not off. Off, so the line above decides.
+          package-manager-cache: false
           cache-dependency-path: web/package-lock.json
 
       - name: Install web dependencies
         working-directory: web
         run: ${{ inputs.npm_install_command }}
 
+      # Every setup step is above this line and every test step below it
+      # (#68). ready has no if:, so it runs only when the checkout and
+      # each setup step succeeded or were skipped by their own condition.
+      # Each test step runs on !cancelled() and ready, so a red suite no
+      # longer skips the suites after it, and a broken install
+      # still stops them all. No step has continue-on-error, so any red
+      # step still fails the job.
+      - name: Gate setup done
+        id: ready
+        run: "true"
+
       - name: Typecheck
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         working-directory: web
         run: ${{ inputs.typecheck_command }}
 
       - name: Frontend tests (vitest)
-        if: inputs.run_vitest
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (inputs.run_vitest) }}
         working-directory: web
         run: ${{ inputs.vitest_command }}
 
@@ -1544,7 +2044,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -1581,9 +2081,13 @@ jobs:
       # skip_app_build, so callers need no edit.
       - name: Set up Node
         if: inputs.app_build_command != ''
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
+          # A job that deploys restores no GitHub cache (see the rule on the
+          # gate's caches), and from v5 setup-node caches npm by itself
+          # unless told not to.
+          package-manager-cache: false
 
       - name: Build frontend
         if: inputs.app_build_command != ''
@@ -1591,7 +2095,7 @@ jobs:
         run: ${{ inputs.app_build_command }}
 
       - name: Deploy SWA
-        uses: Azure/static-web-apps-deploy@v1
+        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch, see .github/dependabot.yml
         with:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
           repo_token: ${{ secrets.GITHUB_TOKEN }}
@@ -1672,10 +2176,10 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python_version }}
           # No GitHub cache: this job deploys to prod, and a ref run's branch
@@ -1683,7 +2187,9 @@ jobs:
 
       - name: Vendor dependencies into the package
         run: |
-          python -m pip install --upgrade pip
+          # No upgrade of pip: this job logs in to prod next, so it runs the
+          # pip setup-python ships, pinned by that action's commit, never
+          # whatever pip is latest (#55 review, L3).
           pip install \
             --platform manylinux2014_x86_64 \
             --implementation cp \
@@ -1703,7 +2209,7 @@ jobs:
 
       - name: Azure login (OIDC, no password)
         if: inputs.api_deploy_mode == 'run-from-package' || inputs.api_deploy_mode == 'flex'
-        uses: azure/login@v2
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ inputs.azure_client_id }}
           tenant-id: ${{ inputs.azure_tenant_id }}
@@ -1767,7 +2273,7 @@ jobs:
 
       - name: Deploy Function App (publish profile)
         if: inputs.api_deploy_mode == 'publish-profile'
-        uses: Azure/functions-action@v1
+        uses: Azure/functions-action@c5060b3b8bb1ebbcb531abd00c822ecbaa8ea656 # v1.5.7
         with:
           app-name: ${{ inputs.function_app }}
           package: api

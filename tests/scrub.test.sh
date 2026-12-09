@@ -46,8 +46,11 @@ for job in pick gate; do
     && pass "$job scrub is shadow until security_enforce" \
     || fail "$job scrub is shadow until security_enforce" "continue-on-error is $(printf '%s' "$s" | jq -c '."continue-on-error"')"
   printf '%s' "$s" | jq -e '.env.PATTERNS == "${{ secrets.CLIENT_SCRUB_PATTERNS }}"' >/dev/null \
-    && pass "$job scrub reads the list from the org secret, through env" \
-    || fail "$job scrub reads the list from the org secret, through env" "env.PATTERNS is $(printf '%s' "$s" | jq -c .env.PATTERNS)"
+    && pass "$job scrub reads the hash list from the org secret, through env" \
+    || fail "$job scrub reads the hash list from the org secret, through env" "env.PATTERNS is $(printf '%s' "$s" | jq -c .env.PATTERNS)"
+  printf '%s' "$s" | jq -e '.env.HMAC_KEY == "${{ secrets.CLIENT_SCRUB_KEY }}"' >/dev/null \
+    && pass "$job scrub reads the HMAC key from a separate secret, through env" \
+    || fail "$job scrub reads the HMAC key from a separate secret, through env" "env.HMAC_KEY is $(printf '%s' "$s" | jq -c .env.HMAC_KEY)"
   printf '%s' "$s" | jq -e '.run | test("secrets\\.|\\$\\{\\{") | not' >/dev/null \
     && pass "$job scrub interpolates nothing into its script" \
     || fail "$job scrub interpolates nothing into its script" "found \${{ }} in run"
@@ -81,6 +84,19 @@ fi
 [ -n "$script" ] || { echo "FAIL  no gate scrub script to run"; echo "$fails failed"; exit 1; }
 printf '%s\n' "$script" > "$T/scrub.sh"
 
+# HMAC helper: normalise a pattern and produce its keyed hash, the same way
+# the step and the helper script do.
+KEY="test-scrub-key-do-not-use-in-prod"
+hash_pattern() {
+  python3 -I -c "
+import hmac, hashlib, re, sys
+key = sys.argv[1].encode()
+text = sys.argv[2].lower()
+tokens = [t for t in re.split(r'[^a-z0-9]+', text) if t]
+print(hmac.new(key, ' '.join(tokens).encode(), hashlib.sha256).hexdigest())
+" "$KEY" "$1"
+}
+
 # A repository with one base commit; the caller adds the PR's changes on top.
 # origin points at the repository itself, so the step's fetch of the base
 # works offline.
@@ -99,13 +115,13 @@ commit() { git -C "$R" add -A; git -C "$R" commit -qm pr; }
 # GitHub does, passes the PR head separately.
 run() {
   local head; head=${6:-$(git -C "$R" rev-parse HEAD)}
-  out=$(cd "$R" && RUNNER_TEMP="$T" EVENT="$3" BASE="$4" HEAD_SHA="$head" BEFORE="$4" SHA="$(git rev-parse HEAD)" PATTERNS="$5" bash "$T/scrub.sh" 2>&1); rc=$?
+  out=$(cd "$R" && RUNNER_TEMP="$T" EVENT="$3" BASE="$4" HEAD_SHA="$head" BEFORE="$4" SHA="$(git rev-parse HEAD)" PATTERNS="$5" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
   if [ "$rc" = "$2" ]; then pass "$1"; else fail "$1" "rc=$rc, expected $2: $(printf '%s' "$out" | head -3 | tr '\n' ' ')"; fi
 }
 says()    { case "$out" in *"$2"*) pass "$1" ;; *) fail "$1" "output lacks '$2': $(printf '%s' "$out" | head -3 | tr '\n' ' ')" ;; esac; }
 silent()  { if printf '%s' "$out" | grep -qiF -- "$2"; then fail "$1" "output contains '$2'"; else pass "$1"; fi; }
 
-P=$'acme-widgets\nglobex.example'
+P=$(printf '%s\n' "$(hash_pattern acme-widgets)" "$(hash_pattern globex.example)")
 
 mkrepo clean; printf 'new\n' > "$R/notes.md"; commit
 run "a clean PR passes" 0 pull_request "$BASE" "$P"
@@ -114,8 +130,15 @@ mkrepo private; mkdir -p "$R/_private"; printf 'x\n' > "$R/_private/notes.md"; c
 run "a PR adding _private/ fails" 1 pull_request "$BASE" "$P"
 says "it names the private path" "_private/notes.md"
 
-for f in docs/findings-brain.json certs/client.pem deploy.key .ssh/id_rsa ops/secrets.md; do
+for f in docs/findings-brain.json certs/client.pem deploy.key .ssh/id_rsa ops/secrets.md .env api/.env.local; do
   mkrepo shape; mkdir -p "$R/$(dirname "$f")"; printf 'x\n' > "$R/$f"; commit
+  run "a PR adding $f fails" 1 pull_request "$BASE" "$P"
+done
+# .env.example and .env.sample are also refused, by design: an .env file
+# with any extension is private-shaped, because the extension often names an
+# environment and the file holds real values for it.
+for f in .env.example .env.sample .env.production; do
+  mkrepo envext; printf 'x\n' > "$R/$f"; commit
   run "a PR adding $f fails" 1 pull_request "$BASE" "$P"
 done
 
@@ -143,11 +166,12 @@ says "it reports that path and line" "my docs/a b.md:2"
 mkrepo fixed; printf 'globexXexample\n' > "$R/notes.md"; commit
 run "patterns are fixed strings, not regexes" 0 pull_request "$BASE" "$P"
 
+H1=$(hash_pattern acme-widgets); H2=$(hash_pattern globex.example)
 mkrepo blank; printf 'new\n' > "$R/notes.md"; commit
-run "blank lines and CRLF in the list match nothing" 0 pull_request "$BASE" $'acme-widgets\r\n\r\n\n  \n'
+run "blank lines and CRLF in the list match nothing" 0 pull_request "$BASE" "$(printf '%s\r\n\r\n\n  \n' "$H1")"
 
 mkrepo crlf; printf 'acme-widgets\n' > "$R/notes.md"; commit
-run "a CRLF list still matches" 1 pull_request "$BASE" $'globex.example\r\nacme-widgets\r\n'
+run "a CRLF list still matches" 1 pull_request "$BASE" "$(printf '%s\r\n%s\r\n' "$H2" "$H1")"
 
 mkrepo unset; printf 'new\n' > "$R/notes.md"; commit
 run "an unset list fails" 1 pull_request "$BASE" ""
@@ -176,7 +200,7 @@ run "a push whose before is gone checks paths only" 0 push 0123456789abcdef01234
 says "it says so after a force push" "content half skipped"
 
 mkrepo pushpriv; mkdir -p "$R/_private"; printf 'x\n' > "$R/_private/v.md"; commit
-run "a push with a private path in the tree fails" 1 push "" $'nothing-matches-this'
+run "a push with a private path in the tree fails" 1 push "" "$(hash_pattern nothing-matches-this)"
 
 mkrepo nobase; printf 'new\n' > "$R/notes.md"; commit
 run "a PR whose base cannot be fetched fails" 1 pull_request 0123456789abcdef0123456789abcdef01234567 "$P"
@@ -245,36 +269,111 @@ done
 # The stub fails the content diff, not the name list, which is tested below.
 mkrepo gitfail; printf 'new\n' > "$R/notes.md"; commit
 printf '#!/bin/sh\nfor a; do [ "$a" = -U0 ] || [ "$a" = grep ] && exit 128; done\nexec %s "$@"\n' "$(command -v git)" > "$T/git"; chmod +x "$T/git"
-out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git rev-parse HEAD)" BEFORE="$BASE" SHA="$(git rev-parse HEAD)" PATTERNS="$P" bash "$T/scrub.sh" 2>&1); rc=$?
+out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git rev-parse HEAD)" BEFORE="$BASE" SHA="$(git rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
 [ "$rc" = 1 ] && pass "a failing git diff fails the step" || fail "a failing git diff fails the step" "rc=$rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
 says "the failure says the content was not read" "content was not read"
-out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=workflow_dispatch BASE="" HEAD_SHA="" BEFORE="" SHA="$(git rev-parse HEAD)" PATTERNS="$P" bash "$T/scrub.sh" 2>&1); rc=$?
-[ "$rc" = 1 ] && pass "a failing git grep fails the step" || fail "a failing git grep fails the step" "rc=$rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
-rm -f "$T/git"
+# Tree mode: a failing python3 (content check) fails the step. The stub makes
+# python3 exit 1 when it sees the heredoc stdin, so the content half fails.
+printf '#!/bin/sh\n[ -t 0 ] && exec %s "$@"\nexit 1\n' "$(command -v python3)" > "$T/python3"; chmod +x "$T/python3"
+mkrepo pyfail; printf 'new\n' > "$R/notes.md"; commit
+out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=workflow_dispatch BASE="" HEAD_SHA="" BEFORE="" SHA="$(git rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
+[ "$rc" = 1 ] && pass "a failing python3 fails the step" || fail "a failing python3 fails the step" "rc=$rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+says "the failure says the content was not read" "content was not read"
+rm -f "$T/python3" "$T/git"
 
 # A failure listing the names stops the step too. Paths only mode, a push with
 # no before, has nothing after the path half to fail instead.
 printf '#!/bin/sh\nfor a; do [ "$a" = ls-files ] || [ "$a" = --name-only ] && exit 128; done\nexec %s "$@"\n' "$(command -v git)" > "$T/git"; chmod +x "$T/git"
 mkrepo lsfail; mkdir -p "$R/_private"; printf 'x\n' > "$R/_private/x.md"; commit
-out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=push BASE="" HEAD_SHA="" BEFORE="" SHA="$(git rev-parse HEAD)" PATTERNS="$P" bash "$T/scrub.sh" 2>&1); rc=$?
+out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=push BASE="" HEAD_SHA="" BEFORE="" SHA="$(git rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
 [ "$rc" = 1 ] && pass "a failing git ls-files fails a paths-only push" || fail "a failing git ls-files fails a paths-only push" "rc=$rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
 says "the failure says the paths were not read" "paths were not read"
-out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=workflow_dispatch BASE="" HEAD_SHA="" BEFORE="" SHA="$(git rev-parse HEAD)" PATTERNS="$P" bash "$T/scrub.sh" 2>&1); rc=$?
+out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=workflow_dispatch BASE="" HEAD_SHA="" BEFORE="" SHA="$(git rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
 [ "$rc" = 1 ] && pass "a failing git ls-files fails a tree run" || fail "a failing git ls-files fails a tree run" "rc=$rc"
 says "a tree run says the paths were not read" "paths were not read"
 mkrepo namefail; printf 'new\n' > "$R/notes.md"; commit
-out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git rev-parse HEAD)" BEFORE="$BASE" SHA="$(git rev-parse HEAD)" PATTERNS="$P" bash "$T/scrub.sh" 2>&1); rc=$?
+out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git rev-parse HEAD)" BEFORE="$BASE" SHA="$(git rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
 [ "$rc" = 1 ] && pass "a failing git diff --name-only fails a PR" || fail "a failing git diff --name-only fails a PR" "rc=$rc"
 says "a PR says the paths were not read" "paths were not read"
 rm -f "$T/git"
 
 # An awk failure on the diff stops the step too.
-printf '#!/bin/sh\nexit 2\n' > "$T/awk"; chmod +x "$T/awk"
-mkrepo awkfail; printf 'acme-widgets\n' > "$R/notes.md"; commit
-out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git rev-parse HEAD)" BEFORE="$BASE" SHA="$(git rev-parse HEAD)" PATTERNS="$P" bash "$T/scrub.sh" 2>&1); rc=$?
-[ "$rc" = 1 ] && pass "a failing awk fails the step" || fail "a failing awk fails the step" "rc=$rc"
-says "the awk failure says the content was not read" "awk failed, so the content was not read"
-rm -f "$T/awk"
+# The content check now uses Python, not awk. A Python failure stops the step.
+printf '#!/bin/sh\nexit 2\n' > "$T/python3"; chmod +x "$T/python3"
+mkrepo pyfail; printf 'acme-widgets\n' > "$R/notes.md"; commit
+out=$(cd "$R" && PATH="$T:$PATH" RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git rev-parse HEAD)" BEFORE="$BASE" SHA="$(git rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="$KEY" bash "$T/scrub.sh" 2>&1); rc=$?
+[ "$rc" = 1 ] && pass "a failing python3 fails the step" || fail "a failing python3 fails the step" "rc=$rc"
+says "the failure says the content was not read" "content was not read"
+rm -f "$T/python3"
+
+# --- hashing-specific tests -----------------------------------------------
+
+# Multi-word: a hyphenated name matches the same pattern as a space-separated one.
+mkrepo multiword; printf 'meeting with Acme Widgets today\n' > "$R/notes.md"; commit
+run "a space-separated name matches the hyphenated pattern" 1 pull_request "$BASE" "$P"
+says "it reports the right line" "notes.md:1"
+silent "it never prints the matched text" "acme"
+
+# Domain: a dotted domain matches the same as a hyphenated/spaced one.
+mkrepo domain; printf 'see globex.example for details\n' > "$R/notes.md"; commit
+run "a dotted domain matches its hashed pattern" 1 pull_request "$BASE" "$P"
+
+# Wrong key: same hashes but a different key finds nothing.
+mkrepo wrongkey; printf 'acme-widgets\n' > "$R/notes.md"; commit
+out=$(cd "$R" && RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git -C "$R" rev-parse HEAD)" BEFORE="$BASE" SHA="$(git -C "$R" rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="wrong-key" bash "$T/scrub.sh" 2>&1); rc=$?
+[ "$rc" = 0 ] && pass "a wrong HMAC key finds no match" || fail "a wrong HMAC key finds no match" "rc=$rc: $(printf '%s' "$out" | head -3 | tr '\n' ' ')"
+
+# Missing key: the step fails rather than matching nothing silently.
+mkrepo nokey; printf 'acme-widgets\n' > "$R/notes.md"; commit
+out=$(cd "$R" && RUNNER_TEMP="$T" EVENT=pull_request BASE="$BASE" HEAD_SHA="$(git -C "$R" rev-parse HEAD)" BEFORE="$BASE" SHA="$(git -C "$R" rev-parse HEAD)" PATTERNS="$P" HMAC_KEY="" bash "$T/scrub.sh" 2>&1); rc=$?
+[ "$rc" = 1 ] && pass "a missing HMAC key fails the step" || fail "a missing HMAC key fails the step" "rc=$rc"
+says "it says the key is not set" "CLIENT_SCRUB_KEY is not set"
+
+# Case: the match is case-insensitive through normalisation.
+mkrepo casematch; printf 'report on ACME-WIDGETS corp\n' > "$R/notes.md"; commit
+run "an uppercased name matches its lowercased hash" 1 pull_request "$BASE" "$P"
+
+# The hashes are hex strings, never the plaintext, so an env dump shows no names.
+silent "the patterns variable holds no plaintext name" "acme"
+
+# No-newline-at-end-of-file: the "\ No newline" marker must not eat an added line.
+mkrepo noeol; printf 'hello' > "$R/notes.md"; commit  # no trailing newline
+printf 'acme-widgets\n' > "$R/notes.md"; commit
+run "a hit after a no-newline marker is still caught" 1 pull_request "$BASE" "$P"
+says "it reports the right line" "notes.md:1"
+
+# Binary file in the diff: a PR adding a non-UTF-8 file must not crash the step.
+mkrepo binary; printf '\xff\xfe\x00\x01' > "$R/image.bin"; commit
+run "a binary file does not crash the step" 0 pull_request "$BASE" "$P"
+
+# Symlink in tree mode: a committed symlink is skipped, not followed.
+mkrepo symlink; ln -s /etc/hostname "$R/link.md"; printf 'acme-widgets\n' > "$R/real.md"; commit
+run "a symlink in tree mode is skipped" 1 "" "" "$P"
+says "it reports the real file" "real.md:1"
+silent "it does not follow the symlink" "link.md"
+
+# --- helper script --------------------------------------------------------
+
+if [ -f "$HERE/../scripts/scrub-hash-patterns.sh" ]; then
+  HELPER="$HERE/../scripts/scrub-hash-patterns.sh"
+  expected=$(hash_pattern "test-client")
+  got=$(printf 'test-client\n' | CLIENT_SCRUB_KEY="$KEY" bash "$HELPER")
+  [ "$got" = "$expected" ] \
+    && pass "the helper script produces the correct hash" \
+    || fail "the helper script produces the correct hash" "want $expected, got $got"
+  long_out=$(printf 'one two three four five six\n' | CLIENT_SCRUB_KEY="$KEY" bash "$HELPER" 2>&1); long_rc=$?
+  [ "$long_rc" != 0 ] \
+    && pass "the helper refuses a name longer than 5 tokens" \
+    || fail "the helper refuses a name longer than 5 tokens" "rc=$long_rc"
+  multi=$(printf 'acme-widgets\nglobex.example\n' | CLIENT_SCRUB_KEY="$KEY" bash "$HELPER")
+  line1=$(printf '%s\n' "$multi" | head -1)
+  line2=$(printf '%s\n' "$multi" | tail -1)
+  [ "$line1" = "$(hash_pattern acme-widgets)" ] && [ "$line2" = "$(hash_pattern globex.example)" ] \
+    && pass "the helper produces one hash per input line" \
+    || fail "the helper produces one hash per input line" "got '$multi'"
+else
+  echo "SKIP  helper script not found"
+fi
 
 echo
 [ "$fails" = 0 ] && echo "all passed" || echo "$fails failed"

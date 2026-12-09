@@ -96,7 +96,7 @@ Runners and narrowing:
 | `prefer_runner` | empty | Labels to use instead while one of them is idle, read through the `beesec-runner-status` App |
 | `parallel_web_gate` | `false` | Runs the web gate as its own job beside pytest |
 | `path_gates` | `false` | Tests and deploys only the half the change touched |
-| `trust_pr_gate` | `false` | Skips re-testing a squash merge whose tree already passed on its PR |
+| `trust_pr_gate` | `false` | Retired (#80) and ignored: every push to main runs the gate |
 
 Outputs `deploy_api`, `deploy_web` and `tests` carry the `pick` verdict
 for a caller that keeps its own deploy jobs.
