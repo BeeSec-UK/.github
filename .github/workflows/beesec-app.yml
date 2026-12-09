@@ -1549,7 +1549,11 @@ jobs:
       # and each package's licence against the allowlist below through
       # deps.dev, so it needs no install and runs before one. A database it
       # cannot reach fails the check (decision D). Off unless
-      # security_checks, and shadow until security_enforce.
+      # security_checks, and shadow until security_enforce. A
+      # license.override needs an effectiveUntil at most 90 days away.
+      # Unpinned requirements lines are warned, and each active ignore is
+      # printed as a notice. The binary is copied privately and hashed
+      # before use.
       - name: Dependencies and licences (OSV-Scanner)
         id: osv
         if: inputs.security_checks
