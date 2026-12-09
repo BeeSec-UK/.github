@@ -321,12 +321,12 @@ on:
         description: >-
           Run the security checks of docs/security-gate-plan.md as steps in
           the gate: today the client-data scrub, the gitleaks scan of a
-          PR's commits, the dependency and licence check and, with
-          iac_params_file, the IaC plan. When the gate is skipped, the
-          scrub runs in pick instead and the other checks do not run,
-          because the gate is skipped only when neither half changed or
-          when the same tree already passed it on its PR. Off by default
-          while their cost is measured.
+          PR's commits and, with iac_params_file, the IaC plan. When the
+          gate is skipped, the scrub and the gitleaks scan run in pick
+          instead and the IaC plan does not run, because the gate is
+          skipped only when neither half changed or when the same tree
+          already passed it on its PR. Off by default while their cost is
+          measured.
         type: boolean
         default: false
 
