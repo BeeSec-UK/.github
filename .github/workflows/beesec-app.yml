@@ -739,13 +739,15 @@ jobs:
           cat > "$RUNNER_TEMP/gitleaks.toml" <<'GITLEAKS_TOML'
           # BeeSec shared gitleaks config.
           #
-          # Extends the upstream default ruleset and then narrows ONE rule.
+          # Extends the upstream default ruleset. New suppressions go here as
+          # [[allowlists]] blocks; never re-declare a [[rules]] id (see #92).
           [extend]
           useDefault = true
 
-          [allowlist]
-          description = "Paths where a key-shaped string is expected and is not a secret"
-
+          # ── Block 1: today's global suppressions, unchanged ──────────────
+          #
+          # Paths where a key-shaped string is expected and is not a secret.
+          #
           # Verified 2026-08-20 against all eight apps on the shared pipeline. Every
           # generic-api-key hit was in one of these, and none was a credential:
           #   local.settings.json.sample   sample config shipped for local dev
@@ -754,9 +756,15 @@ jobs:
           #   **/vendor/**                 vendored third-party source
           #   docs/**.md                   documentation showing the shape of a value
           #
-          # These are PATHS, not rules — a real AWS key or private key committed into any
-          # of them is still caught, because only the entropy-based generic rule is noisy
-          # enough to need this and the high-confidence rules are untouched.
+          # WARNING: these are GLOBAL paths — gitleaks skips a matching file for EVERY
+          # rule, not just generic-api-key. A real secret committed into one of these
+          # paths is invisible to gitleaks. See issue #92 for scoping these to
+          # generic-api-key only (targetRules is broken in 8.28.0 with useDefault).
+          #
+          # The match-scoped regexes suppress known non-secret patterns in the matched
+          # text regardless of file path.
+          [[allowlists]]
+          description = "Global paths and known non-secret matched text"
           paths = [
             '''.*\.sample$''',
             '''.*\.example$''',
@@ -776,7 +784,6 @@ jobs:
             # unworkable; this is the same "fake tokens in test data" case as tests/.
             '''(^|/)attack_corpus\.json$''',
           ]
-
           # Azurite's emulator account is public and documented by Microsoft.
           #
           # App Insights connection strings are the same kind of thing: client-side
@@ -790,6 +797,24 @@ jobs:
           regexes = [
             '''devstoreaccount1''',
             '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+          ]
+
+          # ── Block 2: bicepparam public Entra client IDs ──────────────────
+          #
+          # .bicepparam files carry apiAudience values that are public Entra
+          # application client IDs (bare GUIDs). These trip the generic-api-key
+          # entropy rule. The line regex accepts both the Bicep object property
+          # form (apiAudience: '<guid>') and the top-level .bicepparam assignment
+          # form (param apiAudience = '<guid>'). It is anchored to the exact
+          # shapes, so a real secret on a differently shaped line, a non-GUID
+          # high-entropy value, or an AWS key still fires.
+          [[allowlists]]
+          description = "bicepparam apiAudience public Entra client IDs"
+          paths = ['''\.bicepparam$''']
+          condition = "AND"
+          regexTarget = "line"
+          regexes = [
+            '''^\s*(param\s+apiAudience\s*=|apiAudience:)\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
           ]
           GITLEAKS_TOML
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
@@ -949,13 +974,15 @@ jobs:
           cat > "$RUNNER_TEMP/gitleaks.toml" <<'GITLEAKS_TOML'
           # BeeSec shared gitleaks config.
           #
-          # Extends the upstream default ruleset and then narrows ONE rule.
+          # Extends the upstream default ruleset. New suppressions go here as
+          # [[allowlists]] blocks; never re-declare a [[rules]] id (see #92).
           [extend]
           useDefault = true
 
-          [allowlist]
-          description = "Paths where a key-shaped string is expected and is not a secret"
-
+          # ── Block 1: today's global suppressions, unchanged ──────────────
+          #
+          # Paths where a key-shaped string is expected and is not a secret.
+          #
           # Verified 2026-08-20 against all eight apps on the shared pipeline. Every
           # generic-api-key hit was in one of these, and none was a credential:
           #   local.settings.json.sample   sample config shipped for local dev
@@ -964,9 +991,15 @@ jobs:
           #   **/vendor/**                 vendored third-party source
           #   docs/**.md                   documentation showing the shape of a value
           #
-          # These are PATHS, not rules — a real AWS key or private key committed into any
-          # of them is still caught, because only the entropy-based generic rule is noisy
-          # enough to need this and the high-confidence rules are untouched.
+          # WARNING: these are GLOBAL paths — gitleaks skips a matching file for EVERY
+          # rule, not just generic-api-key. A real secret committed into one of these
+          # paths is invisible to gitleaks. See issue #92 for scoping these to
+          # generic-api-key only (targetRules is broken in 8.28.0 with useDefault).
+          #
+          # The match-scoped regexes suppress known non-secret patterns in the matched
+          # text regardless of file path.
+          [[allowlists]]
+          description = "Global paths and known non-secret matched text"
           paths = [
             '''.*\.sample$''',
             '''.*\.example$''',
@@ -986,7 +1019,6 @@ jobs:
             # unworkable; this is the same "fake tokens in test data" case as tests/.
             '''(^|/)attack_corpus\.json$''',
           ]
-
           # Azurite's emulator account is public and documented by Microsoft.
           #
           # App Insights connection strings are the same kind of thing: client-side
@@ -1000,6 +1032,24 @@ jobs:
           regexes = [
             '''devstoreaccount1''',
             '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+          ]
+
+          # ── Block 2: bicepparam public Entra client IDs ──────────────────
+          #
+          # .bicepparam files carry apiAudience values that are public Entra
+          # application client IDs (bare GUIDs). These trip the generic-api-key
+          # entropy rule. The line regex accepts both the Bicep object property
+          # form (apiAudience: '<guid>') and the top-level .bicepparam assignment
+          # form (param apiAudience = '<guid>'). It is anchored to the exact
+          # shapes, so a real secret on a differently shaped line, a non-GUID
+          # high-entropy value, or an AWS key still fires.
+          [[allowlists]]
+          description = "bicepparam apiAudience public Entra client IDs"
+          paths = ['''\.bicepparam$''']
+          condition = "AND"
+          regexTarget = "line"
+          regexes = [
+            '''^\s*(param\s+apiAudience\s*=|apiAudience:)\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
           ]
           GITLEAKS_TOML
           # Scan the checked-out tree. `git` mode would rescan full history on
