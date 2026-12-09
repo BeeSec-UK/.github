@@ -86,7 +86,7 @@ for j in ("gate", "gate_web"):
     #    nor on the job. The security steps use it during shadow (decision C),
     #    with the exact expression below, and only in gate.
     SHADOW_COE = "${{ !inputs.security_enforce }}"
-    SHADOW_STEPS = {"Secret scan of the PR's commits (gitleaks)", "Client-data scrub", "Python security lint (Ruff)"}
+    SHADOW_STEPS = {"Secret scan of the PR's commits (gitleaks)", "Client-data scrub", "Dependencies and licences (OSV-Scanner)", "Python security lint (Ruff)"}
     for s in steps:
         n = label(s)
         coe = s.get("continue-on-error")
@@ -135,6 +135,7 @@ BEFORE = {
         ('Secret scan (gitleaks)', None),
         ("Secret scan of the PR's commits (gitleaks)", "inputs.security_checks && github.event_name == 'pull_request'"),
         ('Client-data scrub', 'inputs.security_checks'),
+        ('Dependencies and licences (OSV-Scanner)', 'inputs.security_checks'),
         ('Python security lint (Ruff)', 'inputs.security_checks'),
         ('Install system packages', "inputs.apt_packages != '' && (needs.pick.outputs.api == 'true' || inputs.extra_gate_script != '')"),
         ('Set up Python', "needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''"),
@@ -170,6 +171,7 @@ STEP = {
         'Secret scan (gitleaks)': 'b576e4ec46470c0a4c62b46b372613f0f2cae0dae671ae5e38e03a71f345b00a',
         "Secret scan of the PR's commits (gitleaks)": '2a0178fe0abe246a4485f28eb3006c70430e96614b8126acaea924696d3b434e',
         'Client-data scrub': '3df8ee6ffcc6905f056ca6288b1ce65fd5b8f8d8553c77bf8b01abebe69f6087',
+        'Dependencies and licences (OSV-Scanner)': '3bd6344d06be9c98b19c25655fdfb2d660a43778c9c4a90563520ec5e939f2e6',
         'Python security lint (Ruff)': '047dc76cc57f80969a850f3a95dc14530dd94e4bf43833896f6d2ecfdbdfd835',
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
         'Set up Python': 'c837a3ce54efcf86bd3476183de8806df25cfe735d21595fdc7f20ec78ff5767',
