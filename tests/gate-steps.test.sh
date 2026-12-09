@@ -131,7 +131,7 @@ JOB = {
 BEFORE = {
     'gate': [
         ('Reclaim the workspace from a root-owned build', None),
-        ('actions/checkout@11d5960a326750d5838078e36cf38b85af677262', None),
+        ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', None),
         ('Secret scan (gitleaks)', None),
         ("Secret scan of the PR's commits (gitleaks)", "inputs.security_checks && github.event_name == 'pull_request'"),
         ('Client-data scrub', 'inputs.security_checks'),
@@ -143,7 +143,7 @@ BEFORE = {
     ],
     'gate_web': [
         ('Reclaim the workspace from a root-owned build', None),
-        ('actions/checkout@11d5960a326750d5838078e36cf38b85af677262', None),
+        ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', None),
         ('Set up Node', None),
         ('Install web dependencies', None),
     ],
@@ -165,14 +165,14 @@ RUN = {
 STEP = {
     'gate': {
         'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
-        'actions/checkout@11d5960a326750d5838078e36cf38b85af677262': 'e711a29052f87cdfd920b564c94e3db340113a4706ca3ea64fddbc2073dad1ec',
-        'Secret scan (gitleaks)': '9b4fbc661e6ec471a4a0988b347816a5b873753732f38c144b63733d9b2ae6f9',
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': 'aad3e3743cce7439d3f498fb57610d944429f643b1cb850383cb8b0b68e282c3',
+        'Secret scan (gitleaks)': 'b576e4ec46470c0a4c62b46b372613f0f2cae0dae671ae5e38e03a71f345b00a',
         "Secret scan of the PR's commits (gitleaks)": '2a0178fe0abe246a4485f28eb3006c70430e96614b8126acaea924696d3b434e',
         'Client-data scrub': '0d8ec91351ae7dc4fd41e58877847448de40decb36c79d7e59920b62d184dc6e',
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
-        'Set up Python': '731ca0dcb193aea9f4f6a5c232f08b7d663f7613acadb4112f150a34e4068505',
+        'Set up Python': 'c837a3ce54efcf86bd3476183de8806df25cfe735d21595fdc7f20ec78ff5767',
         'Install API dependencies': '2116edbdee5f108012b0d630a19f4afeecf71f30babb971cce2d032d503249fb',
-        'Set up Node': '2b7fc11b4f548d8ab9852d5d79fc60fcf2c23ad206d184069950f5a73ebbf93d',
+        'Set up Node': '0538376a957364110a2684d3757ad4b6862a1fe07dc8b063be35fa345d19b80b',
         'Install web dependencies': 'bbc196c205cdc6529d0ad886b8a99dc3bfdec01680ddf38518b6deb41fbcbb36',
         'Gate setup done': 'b84fa35ed2077252138ac1fa5760df7dab8c45f27da847bd691f61edf7e00b9a',
         'Backend tests (pytest)': '90922aa11c7e15cf16a9ea08f7fbe28b270329e9d0e47b0f9858e0e4e32abf91',
@@ -182,8 +182,8 @@ STEP = {
     },
     'gate_web': {
         'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
-        'actions/checkout@11d5960a326750d5838078e36cf38b85af677262': 'e711a29052f87cdfd920b564c94e3db340113a4706ca3ea64fddbc2073dad1ec',
-        'Set up Node': 'd3879e2ee6bbdbbbda699f8a083d705907a3db72aa9c9934f05bbd92c05ee423',
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': 'aad3e3743cce7439d3f498fb57610d944429f643b1cb850383cb8b0b68e282c3',
+        'Set up Node': '5c588c655b61b312c75eed1bdc2532cd614045f417babe3afe508acebd121add',
         'Install web dependencies': '11ffc42192bd0d0d879954267d4b0a4584ee9d64720ca9dbfb7e57fcf9befa0c',
         'Gate setup done': 'b84fa35ed2077252138ac1fa5760df7dab8c45f27da847bd691f61edf7e00b9a',
         'Typecheck': 'ea3a2ffd57328e49b5a926dda41fe623081bab55e4872150e9a4ed656b8f6cc0',

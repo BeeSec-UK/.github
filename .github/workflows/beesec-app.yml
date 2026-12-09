@@ -520,7 +520,7 @@ jobs:
         # Pinned to a commit, as beesec-release pins it: this step holds the
         # org App key on whatever runner the caller chose. The token asks for
         # runner read only, so it stays there if the App gains permissions.
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.RUNNER_STATUS_APP_ID }}
           private-key: ${{ secrets.RUNNER_STATUS_APP_KEY }}
@@ -688,7 +688,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.scope.outputs.tests != 'true'
         with:
           # Empty unless ref is set, so a push still checks out its branch.
@@ -756,13 +756,15 @@ jobs:
           cat > "$RUNNER_TEMP/gitleaks.toml" <<'GITLEAKS_TOML'
           # BeeSec shared gitleaks config.
           #
-          # Extends the upstream default ruleset and then narrows ONE rule.
+          # Extends the upstream default ruleset. New suppressions go here as
+          # [[allowlists]] blocks; never re-declare a [[rules]] id (see #92).
           [extend]
           useDefault = true
 
-          [allowlist]
-          description = "Paths where a key-shaped string is expected and is not a secret"
-
+          # ── Block 1: today's global suppressions, unchanged ──────────────
+          #
+          # Paths where a key-shaped string is expected and is not a secret.
+          #
           # Verified 2026-08-20 against all eight apps on the shared pipeline. Every
           # generic-api-key hit was in one of these, and none was a credential:
           #   local.settings.json.sample   sample config shipped for local dev
@@ -771,9 +773,15 @@ jobs:
           #   **/vendor/**                 vendored third-party source
           #   docs/**.md                   documentation showing the shape of a value
           #
-          # These are PATHS, not rules — a real AWS key or private key committed into any
-          # of them is still caught, because only the entropy-based generic rule is noisy
-          # enough to need this and the high-confidence rules are untouched.
+          # WARNING: these are GLOBAL paths — gitleaks skips a matching file for EVERY
+          # rule, not just generic-api-key. A real secret committed into one of these
+          # paths is invisible to gitleaks. See issue #92 for scoping these to
+          # generic-api-key only (targetRules is broken in 8.28.0 with useDefault).
+          #
+          # The match-scoped regexes suppress known non-secret patterns in the matched
+          # text regardless of file path.
+          [[allowlists]]
+          description = "Global paths and known non-secret matched text"
           paths = [
             '''.*\.sample$''',
             '''.*\.example$''',
@@ -793,7 +801,6 @@ jobs:
             # unworkable; this is the same "fake tokens in test data" case as tests/.
             '''(^|/)attack_corpus\.json$''',
           ]
-
           # Azurite's emulator account is public and documented by Microsoft.
           #
           # App Insights connection strings are the same kind of thing: client-side
@@ -807,6 +814,24 @@ jobs:
           regexes = [
             '''devstoreaccount1''',
             '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+          ]
+
+          # ── Block 2: bicepparam public Entra client IDs ──────────────────
+          #
+          # .bicepparam files carry apiAudience values that are public Entra
+          # application client IDs (bare GUIDs). These trip the generic-api-key
+          # entropy rule. The line regex accepts both the Bicep object property
+          # form (apiAudience: '<guid>') and the top-level .bicepparam assignment
+          # form (param apiAudience = '<guid>'). It is anchored to the exact
+          # shapes, so a real secret on a differently shaped line, a non-GUID
+          # high-entropy value, or an AWS key still fires.
+          [[allowlists]]
+          description = "bicepparam apiAudience public Entra client IDs"
+          paths = ['''\.bicepparam$''']
+          condition = "AND"
+          regexTarget = "line"
+          regexes = [
+            '''^\s*(param\s+apiAudience\s*=|apiAudience:)\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
           ]
           GITLEAKS_TOML
           "$RUN" dir . -c "$RUNNER_TEMP/gitleaks.toml" --no-banner --redact --exit-code 1
@@ -1128,7 +1153,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           ref: ${{ inputs.ref != '' && needs.pick.outputs.ref_sha || '' }}
@@ -1225,13 +1250,15 @@ jobs:
           cat > "$RUNNER_TEMP/gitleaks.toml" <<'GITLEAKS_TOML'
           # BeeSec shared gitleaks config.
           #
-          # Extends the upstream default ruleset and then narrows ONE rule.
+          # Extends the upstream default ruleset. New suppressions go here as
+          # [[allowlists]] blocks; never re-declare a [[rules]] id (see #92).
           [extend]
           useDefault = true
 
-          [allowlist]
-          description = "Paths where a key-shaped string is expected and is not a secret"
-
+          # ── Block 1: today's global suppressions, unchanged ──────────────
+          #
+          # Paths where a key-shaped string is expected and is not a secret.
+          #
           # Verified 2026-08-20 against all eight apps on the shared pipeline. Every
           # generic-api-key hit was in one of these, and none was a credential:
           #   local.settings.json.sample   sample config shipped for local dev
@@ -1240,9 +1267,15 @@ jobs:
           #   **/vendor/**                 vendored third-party source
           #   docs/**.md                   documentation showing the shape of a value
           #
-          # These are PATHS, not rules — a real AWS key or private key committed into any
-          # of them is still caught, because only the entropy-based generic rule is noisy
-          # enough to need this and the high-confidence rules are untouched.
+          # WARNING: these are GLOBAL paths — gitleaks skips a matching file for EVERY
+          # rule, not just generic-api-key. A real secret committed into one of these
+          # paths is invisible to gitleaks. See issue #92 for scoping these to
+          # generic-api-key only (targetRules is broken in 8.28.0 with useDefault).
+          #
+          # The match-scoped regexes suppress known non-secret patterns in the matched
+          # text regardless of file path.
+          [[allowlists]]
+          description = "Global paths and known non-secret matched text"
           paths = [
             '''.*\.sample$''',
             '''.*\.example$''',
@@ -1262,7 +1295,6 @@ jobs:
             # unworkable; this is the same "fake tokens in test data" case as tests/.
             '''(^|/)attack_corpus\.json$''',
           ]
-
           # Azurite's emulator account is public and documented by Microsoft.
           #
           # App Insights connection strings are the same kind of thing: client-side
@@ -1276,6 +1308,24 @@ jobs:
           regexes = [
             '''devstoreaccount1''',
             '''InstrumentationKey=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+          ]
+
+          # ── Block 2: bicepparam public Entra client IDs ──────────────────
+          #
+          # .bicepparam files carry apiAudience values that are public Entra
+          # application client IDs (bare GUIDs). These trip the generic-api-key
+          # entropy rule. The line regex accepts both the Bicep object property
+          # form (apiAudience: '<guid>') and the top-level .bicepparam assignment
+          # form (param apiAudience = '<guid>'). It is anchored to the exact
+          # shapes, so a real secret on a differently shaped line, a non-GUID
+          # high-entropy value, or an AWS key still fires.
+          [[allowlists]]
+          description = "bicepparam apiAudience public Entra client IDs"
+          paths = ['''\.bicepparam$''']
+          condition = "AND"
+          regexTarget = "line"
+          regexes = [
+            '''^\s*(param\s+apiAudience\s*=|apiAudience:)\s*'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'\s*$''',
           ]
           GITLEAKS_TOML
           # Scan the checked-out tree. `git` mode would rescan full history on
@@ -1561,7 +1611,7 @@ jobs:
 
       - name: Set up Python
         if: needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python_version }}
           # The GitHub cache only pays on a GitHub-hosted runner, whose disk
@@ -1584,11 +1634,14 @@ jobs:
 
       - name: Set up Node
         if: inputs.has_web && !inputs.parallel_web_gate && (needs.pick.outputs.web == 'true' || inputs.extra_gate_script != '')
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
           cache: ${{ runner.environment == 'github-hosted' && inputs.ref == '' && 'npm' || '' }}
+          # From v5 an empty cache means auto-detect from package.json's
+          # packageManager field, not off. Off, so the line above decides.
+          package-manager-cache: false
           cache-dependency-path: web/package-lock.json
 
       - name: Install web dependencies
@@ -1654,18 +1707,21 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
           ref: ${{ inputs.ref != '' && needs.pick.outputs.ref_sha || '' }}
           persist-credentials: ${{ inputs.ref == '' }}
 
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
           # See the gate's Set up Python: no GitHub cache on a self-hosted box.
           cache: ${{ runner.environment == 'github-hosted' && inputs.ref == '' && 'npm' || '' }}
+          # From v5 an empty cache means auto-detect from package.json's
+          # packageManager field, not off. Off, so the line above decides.
+          package-manager-cache: false
           cache-dependency-path: web/package-lock.json
 
       - name: Install web dependencies
@@ -1753,7 +1809,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -1790,9 +1846,13 @@ jobs:
       # skip_app_build, so callers need no edit.
       - name: Set up Node
         if: inputs.app_build_command != ''
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node_version }}
+          # A job that deploys restores no GitHub cache (see the rule on the
+          # gate's caches), and from v5 setup-node caches npm by itself
+          # unless told not to.
+          package-manager-cache: false
 
       - name: Build frontend
         if: inputs.app_build_command != ''
@@ -1881,10 +1941,10 @@ jobs:
             fi
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python_version }}
           # No GitHub cache: this job deploys to prod, and a ref run's branch
@@ -1914,7 +1974,7 @@ jobs:
 
       - name: Azure login (OIDC, no password)
         if: inputs.api_deploy_mode == 'run-from-package' || inputs.api_deploy_mode == 'flex'
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ inputs.azure_client_id }}
           tenant-id: ${{ inputs.azure_tenant_id }}
