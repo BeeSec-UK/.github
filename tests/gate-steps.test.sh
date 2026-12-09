@@ -168,7 +168,7 @@ STEP = {
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': 'aad3e3743cce7439d3f498fb57610d944429f643b1cb850383cb8b0b68e282c3',
         'Secret scan (gitleaks)': 'b576e4ec46470c0a4c62b46b372613f0f2cae0dae671ae5e38e03a71f345b00a',
         "Secret scan of the PR's commits (gitleaks)": '2a0178fe0abe246a4485f28eb3006c70430e96614b8126acaea924696d3b434e',
-        'Client-data scrub': 'ffbc5d8e5fd8bf8985db6cfd82a92d73bd944876f1691e03512d38eecd8be145',
+        'Client-data scrub': '3df8ee6ffcc6905f056ca6288b1ce65fd5b8f8d8553c77bf8b01abebe69f6087',
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
         'Set up Python': 'c837a3ce54efcf86bd3476183de8806df25cfe735d21595fdc7f20ec78ff5767',
         'Install API dependencies': '2116edbdee5f108012b0d630a19f4afeecf71f30babb971cce2d032d503249fb',
