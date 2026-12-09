@@ -86,7 +86,7 @@ for j in ("gate", "gate_web"):
     #    nor on the job. The security steps use it during shadow (decision C),
     #    with the exact expression below, and only in gate.
     SHADOW_COE = "${{ !inputs.security_enforce }}"
-    SHADOW_STEPS = {"Secret scan of the PR's commits (gitleaks)", "Client-data scrub", "Dependencies and licences (OSV-Scanner)", "IaC policy, the factory version the caller deploys", "IaC policy (factory plan, app-stack-v1.8.3)", "IaC policy (factory plan, app-stack-v1.8.4)", "IaC policy (factory plan, app-stack-v1.10.1)", "IaC policy (factory plan, app-stack-v1.12.3)", "IaC policy (factory plan, app-stack-v1.13.0)"}
+    SHADOW_STEPS = {"Secret scan of the PR's commits (gitleaks)", "Client-data scrub", "Dependencies and licences (OSV-Scanner)", "Python security lint (Ruff)", "IaC policy, the factory version the caller deploys", "IaC policy (factory plan, app-stack-v1.8.3)", "IaC policy (factory plan, app-stack-v1.8.4)", "IaC policy (factory plan, app-stack-v1.10.1)", "IaC policy (factory plan, app-stack-v1.12.3)", "IaC policy (factory plan, app-stack-v1.13.0)"}
     for s in steps:
         n = label(s)
         coe = s.get("continue-on-error")
@@ -142,6 +142,7 @@ BEFORE = {
         ('IaC policy (factory plan, app-stack-v1.10.1)', "steps.iac_version.outputs.tag == 'app-stack-v1.10.1'"),
         ('IaC policy (factory plan, app-stack-v1.12.3)', "steps.iac_version.outputs.tag == 'app-stack-v1.12.3'"),
         ('IaC policy (factory plan, app-stack-v1.13.0)', "steps.iac_version.outputs.tag == 'app-stack-v1.13.0'"),
+        ('Python security lint (Ruff)', 'inputs.security_checks'),
         ('Install system packages', "inputs.apt_packages != '' && (needs.pick.outputs.api == 'true' || inputs.extra_gate_script != '')"),
         ('Set up Python', "needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''"),
         ('Install API dependencies', "needs.pick.outputs.api == 'true' || inputs.extra_gate_script != ''"),
@@ -183,6 +184,7 @@ STEP = {
         'IaC policy (factory plan, app-stack-v1.10.1)': '717e4e3a698f5a6828392c03b02956dea4bf6a24042e487aa7887674ffff9a12',
         'IaC policy (factory plan, app-stack-v1.12.3)': '99a978c669449d9ee37f38bd9f40c8493befd44d3982271f693b139355c1ade7',
         'IaC policy (factory plan, app-stack-v1.13.0)': '88c094b8a9ef4d5f85edc273c8ca8e1b5a250d5ccd72f7afa45ff430b0d45a92',
+        'Python security lint (Ruff)': '047dc76cc57f80969a850f3a95dc14530dd94e4bf43833896f6d2ecfdbdfd835',
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
         'Set up Python': 'c837a3ce54efcf86bd3476183de8806df25cfe735d21595fdc7f20ec78ff5767',
         'Install API dependencies': '2116edbdee5f108012b0d630a19f4afeecf71f30babb971cce2d032d503249fb',
