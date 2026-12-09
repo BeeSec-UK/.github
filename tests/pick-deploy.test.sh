@@ -53,9 +53,9 @@ PICK_STEP = [
     ('scope', '81a9dd6e550a88d10ed9ba5d9728be3e4c2b16d071fc16b53d9e017c0f5ddf63'),
     ('Reclaim the workspace from a root-owned build', '68857b5e4ee82a2940665dd3ce6df1c9e18f31a3589fea19bbd1121df2a17c8e'),
     ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'e908cd48bf49a9c692739d8de03e4e11f9d465b3adb23f997a7c427c12315717'),
-    ('Secret scan (gitleaks), because the gate is skipped', '3ce3c9ddf539b17f9e200567f78db23aa62bcd084fb2361293dfe8c22742d8ee'),
+    ('Secret scan (gitleaks), because the gate is skipped', 'db1eca49938c11a4d5aafc4bef2ca7b15f92ae461ddbc867e484681841b76918'),
     ('gitleaks_pr', '8d4c8ae550599726ba437106decff3f17d068e75fb28442e7d5ec90b3d827ab4'),
-    ('scrub', 'b7241d3961436edf408c5bfe2a674cff90426d90234a13a682b2fd8bb183da2f'),
+    ('scrub', 'eb5e6534e858ede96b8e1c8ca98cb2c7c998dc05ae180cd55b209dae216c23ec'),
 ]
 # Every input pick or a deploy job's if: reads, as defined minus its description.
 PICK_INPUTS = {
@@ -74,7 +74,7 @@ PICK_INPUTS = {
 }
 # The vars and secrets pick references. Their values live in each
 # caller's settings, which a test here cannot read, so only the names are pinned.
-PICK_REFS = ['secrets.CLIENT_SCRUB_PATTERNS', 'secrets.GITHUB_TOKEN', 'secrets.RUNNER_STATUS_APP_KEY', 'vars.RUNNER_STATUS_APP_ID']
+PICK_REFS = ['secrets.CLIENT_SCRUB_KEY', 'secrets.CLIENT_SCRUB_PATTERNS', 'secrets.GITHUB_TOKEN', 'secrets.RUNNER_STATUS_APP_KEY', 'vars.RUNNER_STATUS_APP_ID']
 DEPLOY = {
     'deploy_frontend': {"if": "always() && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && needs.pick.outputs.tests != 'true')) && (needs.gate_web.result == 'success' || needs.gate_web.result == 'skipped') && needs.pick.outputs.deploy_web == 'true' && inputs.deploy_swa && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'", "needs": ['pick', 'gate', 'gate_web']},
     'deploy_api': {"if": "always() && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && needs.pick.outputs.tests != 'true')) && (needs.gate_web.result == 'success' || needs.gate_web.result == 'skipped') && needs.pick.outputs.deploy_api == 'true' && inputs.deploy_api && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'", "needs": ['pick', 'gate', 'gate_web']},

@@ -167,9 +167,9 @@ STEP = {
     'gate': {
         'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': 'aad3e3743cce7439d3f498fb57610d944429f643b1cb850383cb8b0b68e282c3',
-        'Secret scan (gitleaks)': '9b4fbc661e6ec471a4a0988b347816a5b873753732f38c144b63733d9b2ae6f9',
+        'Secret scan (gitleaks)': 'b576e4ec46470c0a4c62b46b372613f0f2cae0dae671ae5e38e03a71f345b00a',
         "Secret scan of the PR's commits (gitleaks)": '2a0178fe0abe246a4485f28eb3006c70430e96614b8126acaea924696d3b434e',
-        'Client-data scrub': '0d8ec91351ae7dc4fd41e58877847448de40decb36c79d7e59920b62d184dc6e',
+        'Client-data scrub': '3df8ee6ffcc6905f056ca6288b1ce65fd5b8f8d8553c77bf8b01abebe69f6087',
         'Dependencies and licences (OSV-Scanner)': '3bd6344d06be9c98b19c25655fdfb2d660a43778c9c4a90563520ec5e939f2e6',
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
         'Set up Python': 'c837a3ce54efcf86bd3476183de8806df25cfe735d21595fdc7f20ec78ff5767',
