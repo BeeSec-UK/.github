@@ -1,0 +1,20 @@
+{
+  "action": "opened",
+  "sender": {
+    "login": "octo-person",
+    "id": 1000001,
+    "type": "User"
+  },
+  "pull_request": {
+    "user": {
+      "login": "octo-person",
+      "id": 1000001,
+      "type": "User"
+    },
+    "head": {
+      "ref": "feature/x"
+    },
+    "draft": false,
+    "body": "## What it does\n\nAdds retry logic.\n\n## Try it on dev\n\nUpload a file on https://honeycomb-dev.beesec.co.uk.\n\n\n## Claude test prompt\n\n```\nOpen https://honeycomb-dev.beesec.co.uk and confirm the change.\n```\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"
+  }
+}
