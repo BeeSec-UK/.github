@@ -66,10 +66,12 @@ Two things reduce it, and they only work together:
    `POST /orgs/{org}/actions/runners/registration-token`), with
    `./config.sh --unattended --url <repo or org url> --token <token>
    --labels workstation` from the unpacked runner, then `sudo ./svc.sh
-   install && sudo ./svc.sh start` to run it as a service. Docker, the Azure
+   install && sudo ./svc.sh start` to run it as a service. The Azure
    CLI and the app's apt packages must be present, because the deploy jobs
-   land there too. The Mele stays the floor: a workstation runner helps only
-   while that machine is on.
+   land there too. Docker is no longer needed: the SWA deploy uses
+   factory's swa-deploy composite action instead of a Docker
+   container. The Mele stays the floor: a workstation runner helps
+   only while that machine is on.
 2. **`parallel_web_gate: true`** in the caller, which runs the web half of
    the gate as its own job beside pytest. With two runners a run takes the
    slower half rather than both; with one runner it gains nothing and costs

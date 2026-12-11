@@ -701,7 +701,7 @@ jobs:
       # on the same commit, with the same config: a docs-only change is the
       # kind of change a pasted key hides in.
       # Same reclaim as the gate and deploy jobs below, and for the same
-      # reason: `deploy_frontend`'s Docker step writes root-owned files into
+      # reason: the old Docker-based SWA deploy left root-owned files in
       # the workspace, and checkout cannot delete what it does not own.
       #
       # This job was the one place still missing it, which is exactly where it
@@ -1209,18 +1209,17 @@ jobs:
     # fixed 15 on setup and cancelled whole PRs' suites.
     timeout-minutes: ${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60) && inputs.gate_timeout_minutes || 30 }}
     steps:
-      # A self-hosted runner keeps its workspace between runs, and the SWA
-      # deploy is a Docker action that runs as root and does its own
-      # `npm install && npm run build` inside it. That leaves a root-owned
-      # `web/` behind, and the next job to land on that runner cannot clean
-      # it: `git clean -ffdx` reports "Permission denied" on every file,
-      # checkout falls back to recreating the repository, and that dies on
+      # A self-hosted runner keeps its workspace between runs. The old
+      # Docker-based SWA deploy ran as root and left root-owned `web/`
+      # behind, so the next job on that runner hit
       # `EACCES: permission denied, unlink .../web/.env.example` before a
-      # line of the job has run. It is not the job that caused it that pays
-      # — propolis PRs 78 and 79 died here on 9 Sep 2026 in the gate, which
-      # never builds the SPA, and apiary has had the same.
+      # line of the job had run (propolis PRs 78 and 79, 9 Sep 2026, and
+      # apiary the same). The Docker deploy is now replaced by factory's
+      # swa-deploy composite action, which does not run as root, but
+      # runners that last deployed before the migration may still carry
+      # root-owned files.
       #
-      # So every job reclaims the workspace before checking out. `sudo` is
+      # Every job reclaims the workspace before checking out. `sudo` is
       # passwordless for the runner account on the self-hosted boxes and the
       # whole thing is swallowed, so this is a no-op on a GitHub-hosted
       # runner where the workspace is fresh anyway. Nothing is deleted here:
@@ -1231,10 +1230,6 @@ jobs:
       # hand), the step cannot fix anything, so it names the foreign files
       # in the log and lets checkout show its own error, which is a better
       # trail than a silent `|| true` followed by an EACCES nobody can place.
-      #
-      # The job that leaves the mess behind, `deploy_frontend`, also hands
-      # the workspace back after its Docker step (see there), so a poisoned
-      # runner is the exception this step exists for and not the rule.
       - name: Reclaim the workspace from a root-owned build
         run: |
           [ -d "$GITHUB_WORKSPACE" ] || exit 0
@@ -2444,18 +2439,17 @@ jobs:
     # ~1.8 min normally. See the note on `gate` for why this exists.
     timeout-minutes: 15
     steps:
-      # A self-hosted runner keeps its workspace between runs, and the SWA
-      # deploy is a Docker action that runs as root and does its own
-      # `npm install && npm run build` inside it. That leaves a root-owned
-      # `web/` behind, and the next job to land on that runner cannot clean
-      # it: `git clean -ffdx` reports "Permission denied" on every file,
-      # checkout falls back to recreating the repository, and that dies on
+      # A self-hosted runner keeps its workspace between runs. The old
+      # Docker-based SWA deploy ran as root and left root-owned `web/`
+      # behind, so the next job on that runner hit
       # `EACCES: permission denied, unlink .../web/.env.example` before a
-      # line of the job has run. It is not the job that caused it that pays
-      # — propolis PRs 78 and 79 died here on 9 Sep 2026 in the gate, which
-      # never builds the SPA, and apiary has had the same.
+      # line of the job had run (propolis PRs 78 and 79, 9 Sep 2026, and
+      # apiary the same). The Docker deploy is now replaced by factory's
+      # swa-deploy composite action, which does not run as root, but
+      # runners that last deployed before the migration may still carry
+      # root-owned files.
       #
-      # So every job reclaims the workspace before checking out. `sudo` is
+      # Every job reclaims the workspace before checking out. `sudo` is
       # passwordless for the runner account on the self-hosted boxes and the
       # whole thing is swallowed, so this is a no-op on a GitHub-hosted
       # runner where the workspace is fresh anyway. Nothing is deleted here:
@@ -2466,10 +2460,6 @@ jobs:
       # hand), the step cannot fix anything, so it names the foreign files
       # in the log and lets checkout show its own error, which is a better
       # trail than a silent `|| true` followed by an EACCES nobody can place.
-      #
-      # The job that leaves the mess behind, `deploy_frontend`, also hands
-      # the workspace back after its Docker step (see there), so a poisoned
-      # runner is the exception this step exists for and not the rule.
       - name: Reclaim the workspace from a root-owned build
         run: |
           [ -d "$GITHUB_WORKSPACE" ] || exit 0
@@ -2512,12 +2502,12 @@ jobs:
       # moves. varroa hit it on 2026-08-20 and hive hit the identical failure the
       # same day on adopting this pipeline. Every caller is exposed.
       #
-      # The runner has a current glibc. Building here and handing Oryx a finished
-      # bundle removes the class of failure rather than the instance.
+      # The runner has a current glibc. Building here and handing swa-deploy a
+      # finished bundle removes the class of failure rather than the instance.
       #
       # The caller contract is UNCHANGED: app_location and output_location still
-      # mean what they did. This step composes them into the built path and sets
-      # skip_app_build, so callers need no edit.
+      # mean what they did. The runner build composes them into the built path,
+      # and swa-deploy uploads the result.
       - name: Set up Node
         if: inputs.app_build_command != ''
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -2533,30 +2523,38 @@ jobs:
         working-directory: ${{ inputs.app_location }}
         run: ${{ inputs.app_build_command }}
 
-      - name: Deploy SWA
-        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch, see .github/dependabot.yml
-        with:
-          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          action: upload
-          # With skip_app_build the action uploads app_location VERBATIM and
-          # ignores output_location, so the built path must be composed here.
-          # Getting this wrong ships the source tree and the browser is served a
-          # raw .tsx as application/octet-stream -- a blank page, from a green run.
-          app_location: ${{ inputs.app_build_command != '' && format('{0}/{1}', inputs.app_location, inputs.output_location) || inputs.app_location }}
-          api_location: ""
-          output_location: ""
-          skip_app_build: ${{ inputs.app_build_command != '' }}
+      # factory's swa-deploy, which runs Microsoft's StaticSitesClient pinned
+      # by sha256, not Azure/static-web-apps-deploy, which is a Docker
+      # container action and fails on runners whose user is not in the docker
+      # group (factory#50, factory#99). swa-deploy builds nothing, so the Oryx build an
+      # empty app_build_command used to fall back on is gone: the bundle is
+      # built on the runner above, or the deploy is refused here.
+      - name: Refuse a deploy with no runner build
+        if: inputs.app_build_command == ''
+        run: |
+          echo "app_build_command is empty. The SWA deploy no longer builds in Docker, so set app_build_command and output_location."
+          exit 1
 
-      # The cause of the root-owned workspace, handled at the source. The step
-      # above runs as root inside a container with the workspace mounted, and
-      # what it writes stays root-owned on a self-hosted runner after the job
-      # ends, poisoning the next checkout to land there (propolis#77). Hand
+      # Pinned by commit, not by tag: the step holds the SWA deployment token,
+      # and a tag can be moved by anyone who can push tags to beesec-factory.
+      # The action takes token and app-location only, and needs no Node.
+      - name: Deploy SWA
+        uses: BeeSec-UK/beesec-factory/.github/actions/swa-deploy@7d2b3ae1bf86430939d8580131e9d1b41e6ef872 # app-stack-v1.16.0
+        with:
+          token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          # swa-deploy uploads app-location verbatim, so the built path is
+          # composed here. Getting this wrong ships the source tree and the
+          # browser is served a raw .tsx -- a blank page, from a green run.
+          app-location: ${{ format('{0}/{1}', inputs.app_location, inputs.output_location) }}
+
+      # The Docker deploy this replaced ran as root and left root-owned files
+      # on a self-hosted runner, poisoning the next checkout (propolis#77).
+      # swa-deploy writes none, so this only reclaims an old workspace. Hand
       # the workspace back to the runner account before leaving, whether the
       # deploy succeeded or not: `always()` so a failed deploy still cleans
       # up, and swallowed so a runner without sudo, or a GitHub-hosted one
       # about to be discarded, is not failed by it.
-      - name: Hand the workspace back after the root-owned deploy
+      - name: Reclaim the workspace after deploy
         if: always()
         run: |
           [ -d "$GITHUB_WORKSPACE" ] || exit 0
@@ -2576,18 +2574,17 @@ jobs:
     # ~1.6 min normally. See the note on `gate` for why this exists.
     timeout-minutes: 15
     steps:
-      # A self-hosted runner keeps its workspace between runs, and the SWA
-      # deploy is a Docker action that runs as root and does its own
-      # `npm install && npm run build` inside it. That leaves a root-owned
-      # `web/` behind, and the next job to land on that runner cannot clean
-      # it: `git clean -ffdx` reports "Permission denied" on every file,
-      # checkout falls back to recreating the repository, and that dies on
+      # A self-hosted runner keeps its workspace between runs. The old
+      # Docker-based SWA deploy ran as root and left root-owned `web/`
+      # behind, so the next job on that runner hit
       # `EACCES: permission denied, unlink .../web/.env.example` before a
-      # line of the job has run. It is not the job that caused it that pays
-      # — propolis PRs 78 and 79 died here on 9 Sep 2026 in the gate, which
-      # never builds the SPA, and apiary has had the same.
+      # line of the job had run (propolis PRs 78 and 79, 9 Sep 2026, and
+      # apiary the same). The Docker deploy is now replaced by factory's
+      # swa-deploy composite action, which does not run as root, but
+      # runners that last deployed before the migration may still carry
+      # root-owned files.
       #
-      # So every job reclaims the workspace before checking out. `sudo` is
+      # Every job reclaims the workspace before checking out. `sudo` is
       # passwordless for the runner account on the self-hosted boxes and the
       # whole thing is swallowed, so this is a no-op on a GitHub-hosted
       # runner where the workspace is fresh anyway. Nothing is deleted here:
@@ -2598,10 +2595,6 @@ jobs:
       # hand), the step cannot fix anything, so it names the foreign files
       # in the log and lets checkout show its own error, which is a better
       # trail than a silent `|| true` followed by an EACCES nobody can place.
-      #
-      # The job that leaves the mess behind, `deploy_frontend`, also hands
-      # the workspace back after its Docker step (see there), so a poisoned
-      # runner is the exception this step exists for and not the rule.
       - name: Reclaim the workspace from a root-owned build
         run: |
           [ -d "$GITHUB_WORKSPACE" ] || exit 0
