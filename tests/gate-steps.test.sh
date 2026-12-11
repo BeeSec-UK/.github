@@ -188,7 +188,7 @@ STEP = {
         'Install system packages': 'd79a27d1f496f875a227842a5b8967659cf4aa04aa7e6e3524a46ea2ed35b65a',
         'Set up Python': 'c837a3ce54efcf86bd3476183de8806df25cfe735d21595fdc7f20ec78ff5767',
         'Install API dependencies': '2116edbdee5f108012b0d630a19f4afeecf71f30babb971cce2d032d503249fb',
-        'Set up Node': '0538376a957364110a2684d3757ad4b6862a1fe07dc8b063be35fa345d19b80b',
+        'Set up Node': 'a03ebae2abf0d1430f92fc9455eaa63e9056f93132b9c74f258501d8bc9422f1',
         'Install web dependencies': 'bbc196c205cdc6529d0ad886b8a99dc3bfdec01680ddf38518b6deb41fbcbb36',
         'Gate setup done': 'b84fa35ed2077252138ac1fa5760df7dab8c45f27da847bd691f61edf7e00b9a',
         'Backend tests (pytest)': '90922aa11c7e15cf16a9ea08f7fbe28b270329e9d0e47b0f9858e0e4e32abf91',
@@ -199,7 +199,7 @@ STEP = {
     'gate_web': {
         'Reclaim the workspace from a root-owned build': '12e1d1b284575168c64f7e105074c788f22e029bce1ec1fa5427e17f2dfc098d',
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': 'aad3e3743cce7439d3f498fb57610d944429f643b1cb850383cb8b0b68e282c3',
-        'Set up Node': '5c588c655b61b312c75eed1bdc2532cd614045f417babe3afe508acebd121add',
+        'Set up Node': 'cb32ae87ed92f883865db98c99392c59e922862b1ffd6a040259dbd6c20c62d6',
         'Install web dependencies': '11ffc42192bd0d0d879954267d4b0a4584ee9d64720ca9dbfb7e57fcf9befa0c',
         'Gate setup done': 'b84fa35ed2077252138ac1fa5760df7dab8c45f27da847bd691f61edf7e00b9a',
         'Typecheck': 'ea3a2ffd57328e49b5a926dda41fe623081bab55e4872150e9a4ed656b8f6cc0',
