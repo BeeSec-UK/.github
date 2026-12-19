@@ -21,7 +21,7 @@ Read from each private repository's default branch on 30 Oct 2026:
 
 ## Execution plan
 
-| Id | Outcome | Depends on | Owner | Model | Hours | Tokens | Gate on dev |
+| Id | Outcome | Depends on | Owner | Model | Hours | Forecast tokens | Gate on dev |
 |---|---|---|---|---|---|---|---|
 | RL-1 | `beesec-app.yml` and this repository's jobs move to `beesec-dev` and `beesec-preflight` | none | github-1 | Opus | 0.5 | 1 M | Done: #28 merged 26 Oct, and caller runs since then picked up on `gtx-dev-*` |
 | RL-2 | beesec-factory moves: `ci.yml` and `ping.yml` | none | beesec-factory chat | Opus | 0.5 | 1 M | beesec-factory#49 merged, and the next `ci.yml` run's "Set up job" shows `beesec-dev` |
