@@ -95,6 +95,7 @@ Runners and narrowing:
 | `runner` | `["beesec-dev"]` | Labels for every job |
 | `prefer_runner` | empty | Labels to use instead while one of them is idle, read through the `beesec-runner-status` App |
 | `parallel_web_gate` | `false` | Runs the web gate as its own job beside pytest |
+| `web_gate_python` | `false` | Gives that web job Python and `requirements_path`, for a web test that runs a Python script. Nothing without `parallel_web_gate` |
 | `path_gates` | `false` | Tests and deploys only the half the change touched |
 | `trust_pr_gate` | `false` | Retired (#80) and ignored: every push to main runs the gate |
 

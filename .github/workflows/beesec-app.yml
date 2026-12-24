@@ -213,6 +213,17 @@ on:
         type: boolean
         default: false
 
+      web_gate_python:
+        description: >-
+          Give the parallel web job Python and requirements_path, for a web
+          test that runs a Python script, such as one that checks a file
+          generated from the API's models. It installs what the gate job
+          installs, extra_pip too, but not apt_packages. Off by default, and
+          it does nothing without parallel_web_gate: the gate job has Python
+          whenever the API half runs.
+        type: boolean
+        default: false
+
       gate_timeout_minutes:
         description: >-
           The cap on the gate and gate_web jobs, in minutes. It stays a cap,
@@ -2396,6 +2407,24 @@ jobs:
       - name: Install web dependencies
         working-directory: web
         run: ${{ inputs.npm_install_command }}
+
+      # Off unless the caller asks (nectar#792). The gate job's two steps with
+      # another if:, so both jobs get the same Python and the same packages.
+      - name: Set up Python
+        if: inputs.web_gate_python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python_version }}
+          # See the gate's Set up Python: no GitHub cache on a self-hosted box.
+          cache: ${{ runner.environment == 'github-hosted' && inputs.ref == '' && 'pip' || '' }}
+          cache-dependency-path: ${{ inputs.requirements_path }}
+
+      - name: Install API dependencies
+        if: inputs.web_gate_python
+        run: |
+          # The pip setup-python ships, pinned by that action's commit. An
+          # upgrade would run whatever pip is latest (#55 review, L3).
+          pip install -r ${{ inputs.requirements_path }} ${{ inputs.extra_pip }}
 
       # Every setup step is above this line and every test step below it
       # (#68). ready has no if:, so it runs only when the checkout and
