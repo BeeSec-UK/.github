@@ -154,6 +154,9 @@ BEFORE = {
         ('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', None),
         ('Set up Node', None),
         ('Install web dependencies', None),
+        # nectar#792: the gate's two Python steps, off unless a caller asks.
+        ('Set up Python', 'inputs.web_gate_python'),
+        ('Install API dependencies', 'inputs.web_gate_python'),
     ],
 }
 # The exact run: of each test step after ready.
@@ -201,6 +204,8 @@ STEP = {
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': 'aad3e3743cce7439d3f498fb57610d944429f643b1cb850383cb8b0b68e282c3',
         'Set up Node': 'cb32ae87ed92f883865db98c99392c59e922862b1ffd6a040259dbd6c20c62d6',
         'Install web dependencies': '11ffc42192bd0d0d879954267d4b0a4584ee9d64720ca9dbfb7e57fcf9befa0c',
+        'Set up Python': '3b26e3a401b9525dab76ccbec10997cf3ba3fcd38b01047dd3c04ef75ebad648',
+        'Install API dependencies': 'a78b455bbd061852abed0dfa812ea149ea1828c77c705d58e9417e1d3336144c',
         'Gate setup done': 'b84fa35ed2077252138ac1fa5760df7dab8c45f27da847bd691f61edf7e00b9a',
         'Typecheck': 'ea3a2ffd57328e49b5a926dda41fe623081bab55e4872150e9a4ed656b8f6cc0',
         'Frontend tests (vitest)': '2bbc3ddc88c6760de2f2af0789ec3e221ddceb15b7a759bbd1f8c684cd86745f',
@@ -266,6 +271,7 @@ INPUTS = {
     'security_enforce': {'type': 'boolean', 'default': False},
     'typecheck_command': {'type': 'string', 'default': 'npx tsc -b'},
     'vitest_command': {'type': 'string', 'default': 'npx vitest run'},
+    'web_gate_python': {'type': 'boolean', 'default': False},
 }
 
 # 10. Each input the gate reads is as pinned, and the gate reads no other.
@@ -392,6 +398,15 @@ save(wf, "scan-pr-no-coe", f"gate: {SCAN_PR} changed")
 # #35. security_checks defaults to on.
 wf = load(); default(wf, "security_checks", True)
 save(wf, "input-security-checks", "input security_checks is as pinned")
+# nectar#792. web_gate_python defaults to on, so every parallel_web_gate
+# caller would install Python in its web job.
+wf = load(); default(wf, "web_gate_python", True)
+save(wf, "input-web-gate-python", "input web_gate_python is as pinned")
+# nectar#792. The web job's Python steps run whatever the caller asked.
+wf = load(); del step(wf, "gate_web", "Set up Python")["if"]
+save(wf, "web-python-always", "gate_web: Set up Python has the exact if:")
+wf = load(); del step(wf, "gate_web", "Install API dependencies")["if"]
+save(wf, "web-install-always", "gate_web: Install API dependencies has the exact if:")
 targets.close()
 PY
 
@@ -413,7 +428,7 @@ if [ -f "$T/targets" ]; then
       echo "FAIL  self-test: probe $probe is not refused on '$target'"; fails=$((fails + 1))
     fi
   done < "$T/targets"
-  [ "$(grep -c . "$T/targets")" -eq 24 ] || { echo "FAIL  self-test: expected the control and 23 probes"; fails=$((fails + 1)); }
+  [ "$(grep -c . "$T/targets")" -eq 27 ] || { echo "FAIL  self-test: expected the control and 26 probes"; fails=$((fails + 1)); }
 fi
 
 echo

@@ -76,6 +76,9 @@ Two things reduce it, and they only work together:
    the gate as its own job beside pytest. With two runners a run takes the
    slower half rather than both; with one runner it gains nothing and costs
    a checkout, which is why it is opt-in.
+   A web test that runs a Python script also needs `web_gate_python: true`,
+   which installs Python and `requirements_path` in that job. Without it the
+   job has only the Python that is on the runner.
 
 Measured on the first workstation runner (honeycomb#204, 2026-09-09): the
 web gate 1m52s and pytest 2m54s, against about 8 and 5.5 minutes on the
