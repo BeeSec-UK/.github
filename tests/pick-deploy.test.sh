@@ -49,7 +49,7 @@ PICK_JOB = '5a43ff38d365da9444af5da305a450372e669133f70b6293d850ed7726cacf82'
 PICK_STEP = [
     ('target', '493d6a3920166462d08ca2cf264b24d08269a00a5d1ee716d4e4f41395b1456e'),
     ('tree', '05514fcb5127645c98ffc41c5177f546f65de9722d90a9b1cb9ca872470dc1fa'),
-    ('status-token', '2c9952373298974a7d6cafcffd18bdb0a0de05e20abcc21911e482d54362f5d9'),
+    ('status-token', 'ed4ce7997524be72daaaf647f86dd04303c1bf812a241903a6ee80d418da1c2e'),
     ('pick', 'ea485f7e9aeaf4a02ce7dd2d4dcf4beaa7950c88c8627a6726902a3f7a04a0a7'),
     ('scope', '17a3106ffaf80fd7144c09a91b58681f805c6752d835ad8b76e4b1bc92b51ef5'),
     ('Reclaim the workspace from a root-owned build', '68857b5e4ee82a2940665dd3ce6df1c9e18f31a3589fea19bbd1121df2a17c8e'),
