@@ -123,9 +123,10 @@ JOB_IF = {
     'gate_web': "inputs.has_web && inputs.parallel_web_gate && needs.pick.outputs.tests == 'true' && needs.pick.outputs.web == 'true'",
 }
 # Re-pinned for orchestrator#190: timeout-minutes reads gate_timeout_minutes.
+# And again for nectar#792: the most that it takes is 90, and was 60.
 JOB = {
-    'gate': '5d7e2385e8a197191eb92fb61f18d5c3cdc85e696a519f3f963b021c7fb20e42',
-    'gate_web': 'a9ac27459b963e9c3d674bb76b5ead4fe8e5c7a80760c7220439c51417691105',
+    'gate': 'c26e2f4e33d29867345b618ddb319f8fafc092bacef5a6eacc8b7de91fd7110b',
+    'gate_web': '1bcccfd7d6d2578c009f9719790b200dd56e45b36a7519341f3fae4f84e0a9b1',
 }
 # Every step before ready, in order, with its exact if:, or None for none.
 BEFORE = {

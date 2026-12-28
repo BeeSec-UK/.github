@@ -30,13 +30,13 @@ if inp is not None:
     check("its default is 30", inp.get("default") == 30, f"default {inp.get('default')!r}")
 
 # The clamp lives in the expression itself (audit-1, .github#85 F1): a caller
-# value outside 5 to 60 gets 30, so no input can unbound the cap or zero it.
+# value outside 5 to 90 gets 30, so no input can unbound the cap or zero it.
 # Pinned exactly, so dropping or loosening the clamp later fails here.
-CLAMPED = ("${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 60)"
+CLAMPED = ("${{ (inputs.gate_timeout_minutes >= 5 && inputs.gate_timeout_minutes <= 90)"
            " && inputs.gate_timeout_minutes || 30 }}")
 for job in ("gate", "gate_web"):
     t = jobs[job].get("timeout-minutes")
-    check(f"{job} takes its timeout from the input, clamped to 5..60 with 30 outside",
+    check(f"{job} takes its timeout from the input, clamped to 5..90 with 30 outside",
           t == CLAMPED, f"timeout-minutes {t!r}")
 
 for job in ("deploy_frontend", "deploy_api"):
